@@ -25,6 +25,11 @@ defmodule K6Ex.Execution do
           truncated: boolean()
         }
 
+  # What a child gets of this VM's environment with `inherit_env: false`. The shell
+  # needs PATH. The proxy variables are those that Go, and so k6, reads.
+  @system_variables ~w(PATH HOME TMPDIR TZ LANG LC_ALL SSL_CERT_FILE SSL_CERT_DIR
+                       HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy)
+
   @signals %{1 => :sighup, 2 => :sigint, 6 => :sigabrt, 9 => :sigkill, 15 => :sigterm}
 
   @spec run([binary()], cancel(), map()) :: result()
@@ -77,11 +82,6 @@ defmodule K6Ex.Execution do
     grace = Integer.to_string(ceil(options.grace_period / 1_000))
     args = ["-c", @supervisor, "k6ex", marker, grace | argv]
 
-    env =
-      Enum.map(options.env, fn {key, value} ->
-        {String.to_charlist(key), value && String.to_charlist(value)}
-      end)
-
     port =
       Port.open({:spawn_executable, "/bin/sh"}, [
         :binary,
@@ -89,13 +89,36 @@ defmodule K6Ex.Execution do
         :use_stdio,
         :hide,
         args: args,
-        env: env,
+        env: environment(options),
         cd: options.cwd
       ])
 
     {:ok, port}
   rescue
     _ in [ErlangError, ArgumentError] -> :error
+  end
+
+  @doc "The variables a child gets from this VM with `inherit_env: false`."
+  @spec system_variables() :: [String.t()]
+  def system_variables, do: @system_variables
+
+  # A port always inherits the environment, so the other variables are unset one by
+  # one. This reads the names at each launch, to include those set since the last.
+  defp environment(options) do
+    unset =
+      if options.inherit_env do
+        %{}
+      else
+        kept = Enum.map(@system_variables, &String.to_charlist/1)
+        for {key, _} <- :os.env(), key not in kept, into: %{}, do: {key, false}
+      end
+
+    explicit =
+      Map.new(options.env, fn {key, value} ->
+        {String.to_charlist(key), value && String.to_charlist(value)}
+      end)
+
+    unset |> Map.merge(explicit) |> Map.to_list()
   end
 
   defp start_timer(_message, :infinity), do: nil

@@ -137,8 +137,12 @@ mix k6ex.inspect latest
 
 The generator also supports `--type login`, `--type live` and `--type exunit`.
 
+k6 inherits the environment of your application by default, so a script can read its
+secrets. Pass `inherit_env: false` to `K6Ex.run/2`, or set it as a project default, to
+give k6 only basic system variables and those in `:env`.
+
 See [Running a workload safely](guides/running-workloads.md) for named profiles,
-project defaults, retention modes and how to interpret incomplete measurements.
+project defaults, environment variables, stopping early, retention modes and how to interpret incomplete measurements.
 Use `--retention minimal` for summary-only runs. Keep samples for comparisons.
 
 ## What you can do

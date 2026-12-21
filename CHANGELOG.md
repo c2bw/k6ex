@@ -9,6 +9,8 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 
 - Start a run without blocking with `K6Ex.start/2`, stop it early with
   `K6Ex.stop/1` and read its partial results from `K6Ex.await/2`.
+- Run k6 without the environment variables of the application with
+  `inherit_env: false`, per run or as a project default. The default is still `true`.
 
 ### Fixed
 

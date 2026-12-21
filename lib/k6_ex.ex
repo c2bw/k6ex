@@ -254,7 +254,14 @@ defmodule K6Ex do
     * `:vus` and `:duration` - replace the load profile with a constant one, for
       example `vus: 100, duration: "30s"`. This includes the stages, iterations and
       scenarios of a script
-    * `:env` - a map of environment variables for k6, with `false` to unset one
+    * `:env` - a map of environment variables for k6, with `false` to unset one. It
+      wins over inherited variables
+    * `:inherit_env` - with `false`, k6 does not get the environment of this VM. It
+      then sees `:env`, what k6ex sets itself, such as `BASE_URL`, and these system
+      variables if they are set: `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`,
+      `SSL_CERT_FILE`, `SSL_CERT_DIR`, and `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`
+      in upper and lower case. `true` by default. This is not a sandbox. See
+      [Keep secrets from scripts](running-workloads.md#keep-secrets-from-scripts)
 
   How to run it:
 

@@ -8,6 +8,7 @@ defmodule K6Ex.Runner do
     :duration,
     :env,
     :grace_period,
+    :inherit_env,
     :k6_path,
     :label,
     :max_log_bytes,
@@ -87,6 +88,7 @@ defmodule K6Ex.Runner do
         duration: options[:duration],
         env: Keyword.get(options, :env, %{}),
         grace_period: Keyword.get(options, :grace_period, 2_000),
+        inherit_env: Keyword.get(options, :inherit_env, true),
         k6_path: options[:k6_path],
         label: options[:label],
         max_log_bytes: Keyword.get(options, :max_log_bytes, 65_536),
@@ -144,7 +146,10 @@ defmodule K6Ex.Runner do
   end
 
   defp valid_option?(:results_dir, value), do: clean_string?(value)
-  defp valid_option?(key, value) when key in [:retain_logs, :telemetry], do: is_boolean(value)
+
+  defp valid_option?(key, value) when key in [:inherit_env, :retain_logs, :telemetry],
+    do: is_boolean(value)
+
   defp valid_option?(:retain_script, value), do: is_nil(value) or is_boolean(value)
 
   defp valid_option?(:timeout, value),
@@ -261,7 +266,8 @@ defmodule K6Ex.Runner do
       max_log_bytes: 4096,
       grace_period: options.grace_period,
       cwd: File.cwd!(),
-      env: child_env(options)
+      env: child_env(options),
+      inherit_env: options.inherit_env
     }
 
     result = Execution.run([executable, "version"], cancel, probe)

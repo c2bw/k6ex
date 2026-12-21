@@ -181,6 +181,53 @@ defmodule K6Ex.RunnerRealTest do
     assert processes(id) == []
   end
 
+  @tag :tmp_dir
+  test "a script sees a secret of the application only when it inherits the environment", %{
+    tmp_dir: directory
+  } do
+    name = "K6EX_SECRET_" <> Base.encode16(:crypto.strong_rand_bytes(4))
+    System.put_env(name, "hidden")
+    on_exit(fn -> System.delete_env(name) end)
+    script = Path.join(directory, "secret.js")
+
+    File.write!(script, """
+    import { Counter } from 'k6/metrics';
+    const seen = new Counter('seen');
+    export const options = { vus: 1, iterations: 1 };
+    export default function () {
+      seen.add(1, {
+        secret: String(__ENV.#{name}),
+        names: Object.keys(__ENV).filter((name) => name.startsWith('K6EX_SECRET_')).join(),
+        given: String(__ENV.GIVEN),
+        url: String(__ENV.BASE_URL),
+      });
+    }
+    """)
+
+    seen = fn options ->
+      options =
+        [
+          results_dir: Path.join(directory, "runs"),
+          timeout: 15_000,
+          base_url: "http://localhost:1",
+          env: %{"GIVEN" => "yes"}
+        ] ++ options
+
+      assert {:ok, run} = K6Ex.run(script, options)
+      assert [%{tags: tags}] = Enum.to_list(Results.samples(run, metric: "seen"))
+      tags
+    end
+
+    assert %{"secret" => "hidden", "given" => "yes"} = seen.([])
+
+    assert %{
+             "secret" => "undefined",
+             "names" => "",
+             "given" => "yes",
+             "url" => "http://localhost:1"
+           } = seen.(inherit_env: false)
+  end
+
   # The run directory is in the command lines of k6 and its shell.
   defp processes(id) do
     {lines, _} = System.cmd("ps", ["-A", "-ww", "-o", "args="])

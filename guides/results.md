@@ -121,8 +121,10 @@ Generated source is kept by default and external source is referenced by its
 SHA-256 digest. `:retain_script` or `--no-retain-script` controls source
 retention. The digest covers the main script. Replaying an external script also
 requires its original import tree, runtime environment and any input data.
-k6 inherits child environment and user config. Explicit `:env` and `:base_url`
-set child values without global mutation. k6ex sets its JSON output, disables
+By default k6 inherits the environment of the application. With `inherit_env: false`
+it gets only a [short list of system variables](running-workloads.md#keep-secrets-from-scripts).
+It reads the user's k6 config file in both cases. Explicit `:env` and `:base_url`
+set child values without global mutation, and win over inherited ones. k6ex sets its JSON output, disables
 usage reporting, disables the management API, enables threshold evaluation and
 clears inherited `K6_OUT` and `K6_SUMMARY_EXPORT`. Existing scripts control their
 custom summaries and can write files relative to their working directory.

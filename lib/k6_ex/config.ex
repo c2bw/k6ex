@@ -2,7 +2,8 @@ defmodule K6Ex.Config do
   @moduledoc false
   alias K6Ex.Error
 
-  @defaults ~w(base_url results_dir target_alias timeout grace_period k6_path max_log_bytes retention)a
+  @defaults ~w(base_url results_dir target_alias timeout grace_period k6_path max_log_bytes retention
+               inherit_env)a
   @modes [:minimal, :standard, :debug]
 
   def results_dir, do: Application.get_env(:k6ex, :results_dir, ".k6ex/runs")

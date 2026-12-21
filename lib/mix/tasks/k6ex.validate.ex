@@ -3,6 +3,8 @@ defmodule Mix.Tasks.K6ex.Validate do
   @moduledoc """
   Evaluates a trusted .exs file, checks the workload and compiles the JavaScript.
   Reports missing env/1 references by name. Use --skip-env to defer that check.
+  With the project default `inherit_env: false`, only the documented system variables
+  count, because k6 does not get any others.
   Threshold expressions are interpreted by k6 at execution time.
 
       mix k6ex.validate load/home.exs
@@ -15,7 +17,7 @@ defmodule Mix.Tasks.K6ex.Validate do
       {opts, [path]} ->
         {_, info} = prepare(path)
         if info["steps"] == [], do: Mix.raise("Expected at least one iteration step")
-        missing = Enum.filter(info["environment"], &is_nil(System.get_env(&1)))
+        missing = missing(info["environment"])
 
         if missing != [] and !opts[:skip_env],
           do: Mix.raise("Missing environment variables: " <> Enum.join(missing, ", "))
@@ -25,6 +27,16 @@ defmodule Mix.Tasks.K6ex.Validate do
       _ ->
         Mix.raise("Expected one .exs workload")
     end
+  end
+
+  defp missing(names) do
+    {:ok, defaults} = K6Ex.Config.resolve([])
+    inherit? = Keyword.get(defaults, :inherit_env, true)
+
+    Enum.reject(names, fn name ->
+      System.get_env(name) != nil and
+        (inherit? or name in K6Ex.Execution.system_variables())
+    end)
   end
 
   @doc false

@@ -44,7 +44,8 @@ config :k6ex,
   ]
 ```
 
-The other supported defaults are `:k6_path`, `:grace_period` and `:max_log_bytes`.
+The other supported defaults are `:k6_path`, `:grace_period`, `:max_log_bytes` and
+`:inherit_env`.
 Timeout and grace period are milliseconds. Run options take precedence over
 project defaults. A selected profile supplies both VUs and duration, replacing
 the declared load, including stages. Explicit VUs or duration override the
@@ -59,6 +60,47 @@ mix k6ex.inspect latest
 The equivalent Elixir option is `profile: :smoke`. The results directory also
 applies to imports and latest-run lookup. Doctor probes the configured engine
 and directory. It only connects to a target when given `--base-url` explicitly.
+
+## Keep secrets from scripts
+
+By default k6 inherits every environment variable of the application, and a script
+can read them through `__ENV`. Turn this off for a run, or for the project with
+`config :k6ex, inherit_env: false`.
+
+```elixir
+K6Ex.run("load/checkout.js",
+  base_url: "http://127.0.0.1:4000",
+  inherit_env: false,
+  env: %{"LOAD_TOKEN" => System.fetch_env!("LOAD_TOKEN")}
+)
+```
+
+The version check, the shell that supervises k6 and k6 itself then get only
+
+- these variables of the application, if they are set: `PATH`, `HOME`, `TMPDIR`, `TZ`,
+  `LANG`, `LC_ALL`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `HTTP_PROXY`, `HTTPS_PROXY`,
+  `NO_PROXY`, `http_proxy`, `https_proxy` and `no_proxy`
+- the variables in `:env`, which win over inherited ones. `false` unsets a variable,
+  also one from this list
+- what k6ex sets itself, such as `BASE_URL`
+
+The shell may add its own, such as `PWD`. The environment is read when a run starts.
+Options from `K6_` variables, such as `K6_VUS`, are not inherited either. A workload
+that uses `env/1` needs those variables in `:env`. The Mix tasks have no option for
+`:env`, so with this project default they cannot pass such variables on, and
+`mix k6ex.validate` reports them as missing.
+
+**This is not a sandbox.** It only controls environment variables.
+
+- A script can still read every file that the operating system user can read. This
+  includes `.env` files and credentials below `HOME`. On Linux the environment of
+  the application is also a file in `/proc`. `open()` in k6 1.6.1 and 2.4.0 fails to
+  read it, but do not rely on that.
+- It can still reach any network address, and send there what it has read.
+- Proxy URLs can contain a user name and password, and are passed on. Unset them with
+  `env: %{"HTTPS_PROXY" => false}`, for each variable you use.
+
+Run scripts you do not trust as another user, in a container or on another machine.
 
 ## Stop a run early
 
