@@ -17,7 +17,7 @@ k6ex requires Elixir 1.18 or newer and has no required Elixir dependencies.
 Add it to the list returned by `deps/0` in your project's `mix.exs`.
 
 ```elixir
-{:k6ex, "~> 0.1.0", only: [:dev, :test], runtime: false}
+{:k6ex, "~> 0.1.1", only: [:dev, :test], runtime: false}
 ```
 
 Fetch the library and install a verified copy of k6 for this project.
