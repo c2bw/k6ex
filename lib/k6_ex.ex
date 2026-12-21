@@ -260,7 +260,8 @@ defmodule K6Ex do
     * `:k6_path` - the k6 executable. The default is the one from
       `mix k6ex.install`, and then `k6` in `PATH`
     * `:on_progress` - a function called about every second with a map of
-      `:elapsed_ms`, `:vus`, `:iterations`, `:requests` and `:failed_requests`
+      `:elapsed_ms`, `:vus`, `:iterations`, `:requests` and `:failed_requests`.
+      All are integers, and `:vus` is `nil` until k6 reports it
     * `:telemetry` - with `true`, also measures the application in this VM. See
       `K6Ex.Telemetry`, also for `:query_events`
 

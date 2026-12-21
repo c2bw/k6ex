@@ -20,7 +20,7 @@ defmodule K6Ex.ProgressTest do
         point("iterations", 1) <> point("vus", 3) <> point("vus", 12)
 
     initial = %{rest: "", requests: 0, failed: 0, iterations: 0, vus: nil}
-    expected = %{rest: "", requests: 2, failed: 1, iterations: 1, vus: "12"}
+    expected = %{rest: "", requests: 2, failed: 1, iterations: 1, vus: 12}
 
     for size <- [1, 7, 100, byte_size(lines)] do
       chunks =
@@ -29,6 +29,21 @@ defmodule K6Ex.ProgressTest do
 
       assert Enum.reduce(chunks, initial, &Progress.count(&2, &1)) == expected
     end
+  end
+
+  test "delivers the number of VUs as an integer, and nil before the first sample", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "raw.ndjson")
+    parent = self()
+    File.write!(path, point("http_reqs", 1))
+    progress = Progress.start(path, &send(parent, {:progress, &1}))
+    assert_receive {:progress, %{vus: nil}}, 3_000
+    File.write!(path, point("vus", 5), [:append])
+    assert_receive {:progress, %{vus: 5}}, 3_000
+    File.write!(path, point("vus", "1e+06"), [:append])
+    assert_receive {:progress, %{vus: 1_000_000}}, 3_000
+    assert Progress.stop(progress) == :ok
   end
 
   test "reports while a file grows, and a failing callback does no harm", %{tmp_dir: dir} do

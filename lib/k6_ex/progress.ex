@@ -111,7 +111,7 @@ defmodule K6Ex.Progress do
         vus =
           case point.("vus") do
             [] -> state.vus
-            found -> value(lines, found |> List.last() |> elem(0))
+            found -> lines |> value(found |> List.last() |> elem(0)) |> integer()
           end
 
         %{
@@ -123,6 +123,12 @@ defmodule K6Ex.Progress do
             vus: vus
         }
     end
+  end
+
+  # k6 writes every value as a float, so a large one can have an exponent.
+  defp integer(value) do
+    {number, _} = Float.parse(value)
+    trunc(number)
   end
 
   # `value` follows the timestamp, close to the start of the record.

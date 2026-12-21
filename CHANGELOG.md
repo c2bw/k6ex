@@ -3,6 +3,13 @@
 k6ex follows [Semantic Versioning](https://semver.org). See the
 [stability policy](README.md#stability) for the public API guarantees.
 
+## Unreleased
+
+### Fixed
+
+- `:on_progress` delivers `:vus` as an integer instead of a string. It is
+  still `nil` before the first sample.
+
 ## 0.1.0
 
 Initial release of the Elixir library for load testing with Grafana k6.
