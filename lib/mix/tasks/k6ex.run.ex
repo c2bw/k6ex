@@ -20,12 +20,17 @@ defmodule Mix.Tasks.K6ex.Run do
 
   `--vus` and `--duration` go together and replace the workload's load profile,
   including any stages, iterations or scenarios.
+
+  `--env NAME` passes a variable of the current environment to k6, and can be
+  repeated. It is needed with the project default `inherit_env: false`. Otherwise
+  k6 inherits all variables. It takes no value, because other users can see the
+  command line. It fails if the variable is not set.
   """
   use Mix.Task
 
   alias K6Ex.CLI
 
-  @usage "Usage: mix k6ex.run FILE [--base-url URL] [--results-dir DIR] [--k6-path FILE] [--vus N --duration TIME] [--timeout MS] [--storage json|vortex] [--json]"
+  @usage "Usage: mix k6ex.run FILE [--base-url URL] [--env NAME] [--results-dir DIR] [--k6-path FILE] [--vus N --duration TIME] [--timeout MS] [--storage json|vortex] [--json]"
 
   @impl Mix.Task
   def run(args) do
@@ -34,6 +39,7 @@ defmodule Mix.Tasks.K6ex.Run do
       retention: :string,
       profile: :string,
       base_url: :string,
+      env: [:string, :keep],
       results_dir: :string,
       k6_path: :string,
       vus: :integer,
@@ -52,7 +58,7 @@ defmodule Mix.Tasks.K6ex.Run do
 
     case CLI.parse!(args, switches, @usage) do
       {opts, [path]} ->
-        opts = CLI.storage!(opts)
+        opts = opts |> CLI.storage!() |> CLI.env!()
         input = if Path.extname(path) == ".exs", do: CLI.load_test!(path), else: path
         {show?, run_opts} = opts |> Keyword.delete(:json) |> Keyword.pop(:progress, true)
         run_opts = if show?, do: [on_progress: CLI.progress()] ++ run_opts, else: run_opts

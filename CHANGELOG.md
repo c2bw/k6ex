@@ -11,6 +11,8 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
   `K6Ex.stop/1` and read its partial results from `K6Ex.await/2`.
 - Run k6 without the environment variables of the application with
   `inherit_env: false`, per run or as a project default. The default is still `true`.
+- Pass single variables to k6 with `--env NAME` in `mix k6ex.run`, `k6ex.limit` and
+  `k6ex.validate`.
 
 ### Fixed
 

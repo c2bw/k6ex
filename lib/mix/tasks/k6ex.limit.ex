@@ -10,7 +10,8 @@ defmodule Mix.Tasks.K6ex.Limit do
 
   Options: `--start-rate`, `--max-rate`, `--step-duration`, `--max-vus` and
   `--precision`, described in `K6Ex.Limit`, and `--base-url`, `--results-dir`,
-  `--k6-path` and `--json`.
+  `--k6-path` and `--json`. `--env NAME` passes a variable to k6, as in
+  `mix k6ex.run`.
 
   Point it only at a system that you may overload.
   """
@@ -18,7 +19,7 @@ defmodule Mix.Tasks.K6ex.Limit do
 
   alias K6Ex.{CLI, Limit, Summary}
 
-  @usage "Usage: mix k6ex.limit FILE.exs [--base-url URL] [--start-rate N] [--max-rate N] [--step-duration TIME] [--max-vus N] [--storage json|vortex] [--json]"
+  @usage "Usage: mix k6ex.limit FILE.exs [--base-url URL] [--env NAME] [--start-rate N] [--max-rate N] [--step-duration TIME] [--max-vus N] [--storage json|vortex] [--json]"
 
   @impl Mix.Task
   def run(args) do
@@ -26,6 +27,7 @@ defmodule Mix.Tasks.K6ex.Limit do
       storage: :string,
       retention: :string,
       base_url: :string,
+      env: [:string, :keep],
       results_dir: :string,
       k6_path: :string,
       start_rate: :integer,
@@ -37,7 +39,7 @@ defmodule Mix.Tasks.K6ex.Limit do
     ]
 
     case CLI.parse!(args, switches, @usage) do
-      {opts, [path]} -> find(CLI.load_test!(path), CLI.storage!(opts))
+      {opts, [path]} -> find(CLI.load_test!(path), opts |> CLI.storage!() |> CLI.env!())
       _ -> Mix.raise(@usage)
     end
   end

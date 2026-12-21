@@ -12,10 +12,31 @@ defmodule K6Ex.CLI do
     end
   end
 
+  @doc """
+  Replaces the names given with `--env` by a map with their current values. The
+  command line only has names, because other users can see it in the process list.
+  """
+  def env!(opts) do
+    case Keyword.pop_values(opts, :env) do
+      {[], opts} -> opts
+      {names, opts} -> Keyword.put(opts, :env, Map.new(names, &{&1, fetch_env!(&1)}))
+    end
+  end
+
+  defp fetch_env!(name) do
+    if name == "" or String.contains?(name, "="),
+      do: Mix.raise("Expected --env NAME, without a value. Set the variable before the command")
+
+    System.get_env(name) || Mix.raise("The variable #{terminal(name)} from --env is not set")
+  end
+
   def parse!(args, switches, usage) do
     case OptionParser.parse(args, strict: switches) do
       {opts, paths, []} ->
-        if Enum.uniq(Keyword.keys(opts)) == Keyword.keys(opts),
+        # Only --env can be repeated.
+        keys = opts |> Keyword.delete(:env) |> Keyword.keys()
+
+        if Enum.uniq(keys) == keys,
           do: {opts, paths},
           else: Mix.raise(usage)
 

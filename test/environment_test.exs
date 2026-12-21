@@ -145,6 +145,53 @@ defmodule K6Ex.EnvironmentTest do
     assert_raise Mix.Error, "Missing environment variables: K6EX_TEST_SECRET", fn ->
       Mix.Tasks.K6ex.Validate.run([path])
     end
+
+    Mix.Tasks.K6ex.Validate.run([path, "--env", "K6EX_TEST_SECRET"])
+    assert_received {:mix_shell, :info, ["Valid workload secret"]}
+  end
+
+  test "the run task passes only the variables named with --env", context do
+    put_default(false)
+    put_env("FIXTURE", @fixture)
+    put_env("STATE", context.directory)
+    put_env("K6EX_TEST_SECRET", "hidden")
+    shell = Mix.shell(Mix.Shell.Process)
+    on_exit(fn -> Mix.shell(shell || Mix.Shell.IO) end)
+
+    args =
+      [context.script, "--no-progress", "--k6-path", context.options[:k6_path]] ++
+        ["--results-dir", context.options[:results_dir], "--env", "FIXTURE", "--env", "STATE"]
+
+    Mix.Tasks.K6ex.Run.run(args)
+    environment = File.read!(Path.join(context.directory, "run.env"))
+    assert environment =~ "FIXTURE=" <> @fixture
+    refute environment =~ "K6EX_TEST_SECRET"
+
+    Mix.Tasks.K6ex.Run.run(args ++ ["--env", "K6EX_TEST_SECRET"])
+    assert File.read!(Path.join(context.directory, "run.env")) =~ "K6EX_TEST_SECRET=hidden\n"
+  end
+
+  test "--env needs the name of a variable that is set, and never shows a value", context do
+    workload = Path.join(context.directory, "workload.exs")
+
+    File.write!(
+      workload,
+      ~s|K6Ex.new("a") \|> K6Ex.constant(vus: 1, duration: "1s") \|> K6Ex.get("/")|
+    )
+
+    for {task, path} <- [
+          {Mix.Tasks.K6ex.Run, context.script},
+          {Mix.Tasks.K6ex.Limit, workload},
+          {Mix.Tasks.K6ex.Validate, workload}
+        ] do
+      assert_raise Mix.Error, "The variable K6EX_TEST_UNSET from --env is not set", fn ->
+        task.run([path, "--env", "K6EX_TEST_UNSET"])
+      end
+
+      error = assert_raise Mix.Error, fn -> task.run([path, "--env", "TOKEN=hidden"]) end
+      assert error.message =~ "Expected --env NAME"
+      refute error.message =~ "hidden"
+    end
   end
 
   # The environments of the version check, of k6 and, on Linux, of their shells.

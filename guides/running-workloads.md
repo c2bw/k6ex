@@ -86,9 +86,16 @@ The version check, the shell that supervises k6 and k6 itself then get only
 
 The shell may add its own, such as `PWD`. The environment is read when a run starts.
 Options from `K6_` variables, such as `K6_VUS`, are not inherited either. A workload
-that uses `env/1` needs those variables in `:env`. The Mix tasks have no option for
-`:env`, so with this project default they cannot pass such variables on, and
-`mix k6ex.validate` reports them as missing.
+that uses `env/1` needs those variables in `:env`. With Mix, name each one with
+`--env`, which passes its current value on. Validate, run and limit accept it.
+
+```sh
+export LOAD_TOKEN=... LOAD_EMAIL=...
+mix k6ex.validate load/home.exs --env LOAD_TOKEN
+mix k6ex.run load/home.exs --env LOAD_TOKEN --env LOAD_EMAIL
+```
+
+Without `--env`, `mix k6ex.validate` reports the variables that k6 would not get.
 
 **This is not a sandbox.** It only controls environment variables.
 
