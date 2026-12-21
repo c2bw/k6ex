@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "K6Ex JSON output, version 1",
+  "type": "object",
+  "required": ["schema_version", "kind"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "gate": {"$ref": "#/$defs/decision"},
+    "policy": {"$ref": "#/$defs/decision"},
+    "summary": {"anyOf": [{"type": "null"}, {"$ref": "#"}]},
+    "application": {"anyOf": [{"type": "null"}, {"$ref": "#"}]}
+  },
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {"status": {"enum": ["informational", "passed", "failed", "incompatible", "insufficient"]}}
+    }
+  },
+  "oneOf": [
+    {"properties": {"kind": {"const": "statistics"}}, "required": ["metric", "type", "statistics", "groups"]},
+    {"properties": {"kind": {"const": "workload"}}, "required": ["name", "profile", "thresholds", "environment", "steps", "setup"]},
+    {"properties": {"kind": {"const": "run"}}, "required": ["id", "data_state", "engine_status", "artifacts"]},
+    {"properties": {"kind": {"const": "summary"}}, "required": ["requests", "latency_ms", "checks", "endpoints", "limits"]},
+    {"properties": {"kind": {"const": "report"}}, "required": ["summary", "baseline", "gate", "comparison", "run_id"]},
+    {"properties": {"kind": {"const": "comparison"}}, "required": ["changes", "differences", "policy", "metric", "statistic"]},
+    {"properties": {"kind": {"const": "limit"}}, "required": ["rate", "failed_rate", "steps", "reason"]},
+    {"properties": {"kind": {"const": "application"}}, "required": ["operations", "vm"]}
+  ]
+}

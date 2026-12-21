@@ -1,0 +1,32 @@
+# Changelog
+
+k6ex follows [Semantic Versioning](https://semver.org). See the
+[stability policy](README.md#stability) for the public API guarantees.
+
+## 0.1.0
+
+Initial release of the Elixir library for load testing with Grafana k6.
+
+### Workloads
+
+- Write workloads as Elixir data with `K6Ex`, define modules with `K6Ex.DSL`,
+  or run existing k6 scripts.
+- Model HTTP requests, checks, extracted values, test data, weighted flows,
+  think time and one-time setup.
+- Install a verified k6 executable with `mix k6ex.install`. Validate and
+  preview workloads before running them with named load profiles.
+
+### Phoenix and ExUnit
+
+- Exercise CSRF-protected logins, channels and LiveView interactions,
+  including components, navigation and uploads.
+- Run workloads from ExUnit and measure database queries and wait times
+  by route or LiveView callback.
+
+### Results and CI
+
+- Save samples as gzip-compressed JSON by default, keep only a summary,
+  or use Vortex for column selection and filtering by metric, time and tags.
+- Compare runs against baselines and generate Markdown or versioned JSON
+  reports with regression limits and optional workload and endpoint checks.
+- Find the highest load that meets your thresholds with `mix k6ex.limit`.

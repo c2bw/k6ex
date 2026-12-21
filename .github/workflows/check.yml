@@ -1,0 +1,83 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    env:
+      MIX_ENV: test
+      K6EX_SKIP_VORTEX: "1"
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - elixir: "1.18.4"
+            otp: "27.3"
+          - elixir: "1.20.2"
+            otp: "29.0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors
+
+  real-k6:
+    env:
+      MIX_ENV: test
+      K6EX_SKIP_VORTEX: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        k6: ["1.6.1", "2.4.0"]
+        include:
+          - os: macos-latest
+            k6: "2.4.0"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.2"
+          otp-version: "29.0"
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: ${{ matrix.k6 }}
+      - run: k6 version | grep -F 'k6 v${{ matrix.k6 }} '
+      - run: mix deps.get
+      - if: runner.os == 'macOS'
+        run: mix test --exclude linux --warnings-as-errors
+      - run: K6EX_REAL_K6=1 mix test --only real_k6 --warnings-as-errors
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.2"
+          otp-version: "29.0"
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: "2.4.0"
+      - run: mix deps.get
+      - run: mix docs --warnings-as-errors
+      - run: K6EX_REAL_K6=1 mix test test/vortex_test.exs test/cli_test.exs --warnings-as-errors
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install vortex-data==0.97.0
+      - run: python scripts/check-vortex.py
+      - run: mix run scripts/check-api.exs
+      - run: scripts/consumer-smoke.sh
+      - run: MIX_ENV=prod mix run scripts/benchmark.exs 10000

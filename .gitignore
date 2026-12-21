@@ -1,0 +1,8 @@
+/_build/
+/deps/
+/cover/
+/doc/
+/.k6ex/
+/erl_crash.dump
+/*.ez
+/tmp/

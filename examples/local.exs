@@ -1,0 +1,6 @@
+K6Ex.new("local")
+|> K6Ex.constant(vus: 1, duration: "1s")
+|> K6Ex.threshold("checks", "rate==1")
+|> K6Ex.get("/", name: "index")
+|> K6Ex.check("index available", status: 200)
+|> K6Ex.sleep(0.25)

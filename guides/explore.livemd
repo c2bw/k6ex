@@ -1,0 +1,94 @@
+# Explore a load test
+
+```elixir
+Mix.install([
+  {:k6ex, "~> 0.1.0"},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"},
+  {:bandit, "~> 1.6"}
+])
+```
+
+## A target
+
+A small server that gets slower the more requests it handles at once. k6 must be in
+`PATH`, or pass its location as `:k6_path` below.
+
+```elixir
+defmodule Target do
+  @behaviour Plug
+  def init(options), do: options
+
+  def call(conn, _) do
+    :counters.add(counter(), 1, 1)
+    Process.sleep(5 + 2 * :counters.get(counter(), 1))
+    :counters.sub(counter(), 1, 1)
+    Plug.Conn.send_resp(conn, 200, "hello")
+  end
+
+  defp counter, do: :persistent_term.get(__MODULE__)
+end
+
+:persistent_term.put(Target, :counters.new(1, []))
+```
+
+## Run
+
+```elixir
+test =
+  K6Ex.new("ramp")
+  |> K6Ex.ramp(stages: [[duration: "5s", target: 20], [duration: "5s", target: 0]])
+  |> K6Ex.threshold("http_req_duration", "p(95)<200")
+  |> K6Ex.get("/", name: "home")
+  |> K6Ex.check("available", status: 200)
+
+results = Path.join(System.tmp_dir!(), "k6ex-livebook")
+run = K6Ex.ExUnit.assert_load(test, server: Target, results_dir: results)
+
+{:ok, summary} = K6Ex.Summary.build(run)
+IO.puts(K6Ex.Summary.text(summary))
+```
+
+## Look at the samples
+
+Every measurement is kept, so you can ask questions after the run. This compares the
+number of virtual users with the latency over time.
+
+```elixir
+first = run |> K6Ex.Results.samples() |> Enum.take(1) |> hd()
+
+points =
+  for metric <- ["vus", "http_req_duration"],
+      sample <- K6Ex.Results.samples(run, metric: metric) do
+    %{
+      seconds: (sample.timestamp_ns - first.timestamp_ns) / 1.0e9,
+      value: sample.value,
+      metric: metric
+    }
+  end
+
+length(points)
+```
+
+```elixir
+VegaLite.new(width: 600, height: 200)
+|> VegaLite.data_from_values(points)
+|> VegaLite.mark(:point, size: 8)
+|> VegaLite.encode_field(:x, "seconds", type: :quantitative)
+|> VegaLite.encode_field(:y, "value", type: :quantitative)
+|> VegaLite.encode_field(:row, "metric", type: :nominal)
+|> VegaLite.resolve(:scale, y: :independent)
+```
+
+## Find the limit
+
+```elixir
+goal = K6Ex.new("limit") |> K6Ex.threshold("http_req_duration", "p(95)<50") |> K6Ex.get("/")
+
+{:ok, limit} =
+  K6Ex.ExUnit.with_server(Target, fn url ->
+    K6Ex.Limit.find(goal, base_url: url, results_dir: results, start_rate: 50, step_duration: "3s")
+  end)
+
+IO.puts(K6Ex.Limit.text(limit))
+```

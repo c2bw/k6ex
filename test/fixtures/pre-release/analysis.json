@@ -1,0 +1,1 @@
+{"checks":{"failed":0,"failing":[],"passed":1},"dropped_iterations":0,"endpoints":[{"count":1,"failed_rate":0.0,"latency_ms":{"max":1.346217,"p50":1.346217,"p95":1.346217,"p99":1.346217},"name":"fixture"}],"iterations":1,"latency_ms":{"max":1.346217,"p50":1.346217,"p95":1.346217,"p99":1.346217},"live_view":[],"max_vus":null,"requests":{"count":1,"failed_rate":0.0},"version":1}

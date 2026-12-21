@@ -1,0 +1,132 @@
+# Running a workload safely
+
+## Check the workload first
+
+Generate a starter and check the same trusted Elixir file that CI will run.
+
+```sh
+mix k6ex.gen home
+mix k6ex.validate load/home.exs
+mix k6ex.preview load/home.exs
+```
+
+Validation evaluates the file, resolves the scenario, validates references and
+options, and generates JavaScript in memory. It checks for an iteration step and
+the presence of variables referenced by `env/1`. Use `--skip-env` if secrets will
+only be present in the job that launches k6. The validator does not contact the
+target or start k6. Your Elixir code can perform arbitrary operations, so review
+it first. k6 evaluates threshold expressions at run time.
+
+DSL validation errors include a source file and line when available. In code,
+match `{:error, %K6Ex.Error{kind: :invalid_specification, causes: causes}}`.
+Each cause has a zero-based field path and a message. The optional `:source`
+identifies the declaration. An invalid runtime option may instead identify
+an atom in `error.field`. Values are omitted from this field.
+
+Preview shows the declared load before overrides. Use `--json` for the outline
+or `--js` to see the generated script. The latter can contain literal form data
+and entire CSV datasets.
+
+## Share project defaults
+
+In `config/config.exs`, after importing Config, add project-specific settings.
+
+```elixir
+config :k6ex,
+  base_url: "http://127.0.0.1:4000",
+  results_dir: ".k6ex/runs",
+  target_alias: "local",
+  timeout: 120_000,
+  retention: :standard,
+  profiles: [
+    smoke: [vus: 1, duration: "5s"],
+    load: [vus: 20, duration: "1m"]
+  ]
+```
+
+The other supported defaults are `:k6_path`, `:grace_period` and `:max_log_bytes`.
+Timeout and grace period are milliseconds. Run options take precedence over
+project defaults. A selected profile supplies both VUs and duration, replacing
+the declared load, including stages. Explicit VUs or duration override the
+corresponding profile value. Without a profile these two options go together.
+Capacity searches set their own rate and reject profiles.
+
+```sh
+mix k6ex.run load/home.exs --profile smoke
+mix k6ex.inspect latest
+```
+
+The equivalent Elixir option is `profile: :smoke`. The results directory also
+applies to imports and latest-run lookup. Doctor probes the configured engine
+and directory. It only connects to a target when given `--base-url` explicitly.
+
+## Decide what to retain
+
+Choose `:retention` in Elixir or pass `--retention` to run or limit.
+
+| Mode | Files after normal completion |
+| --- | --- |
+| standard | Samples, metrics, analysis, manifest, engine summary when available, bounded logs and generated scripts |
+| debug | Standard files plus a copy of the input JavaScript file |
+| minimal | Manifest, analysis and any application measurements |
+
+In standard and debug modes, use `--no-retain-logs` and `--no-retain-script`
+with the run task to narrow the selection. Minimal overrides both flags.
+It removes the runner's script copy, logs, engine summary, metrics and samples
+after analysis, including on threshold failure. It leaves the original script
+alone. A finished minimal run has data state `summary_only`. You can inspect it
+and generate an informational report. Sample queries, named baselines and
+regression gates require retained data. If its cached analysis is lost, the
+summary cannot be rebuilt.
+
+**Minimal is a retention policy, not a sanitizer.** During execution data is
+written to disk. A crash or unconfirmed process shutdown can leave temporary
+files. Workload-created files are outside the policy. Names, threshold text,
+URLs, identifiers and application measurements can still appear in summaries.
+Keep secrets in environment references, use stable operation names without
+personal data, ignore `/.k6ex/` in Git and review files before sharing.
+CI baseline caches include samples. Use synthetic data there.
+
+## Interpret the decision
+
+The summary's `verdict` records execution, thresholds, checks and data status.
+Its status follows engine success and availability of results. An imported run
+has an unknown engine result and is inconclusive. A failed check alone can
+coexist with a successful k6 exit. Set a checks threshold to enforce it in k6.
+ExUnit rejects failed checks by default. Capacity search also rejects them
+unless a checks threshold governs them.
+
+HTTP failure rates require equal numbers of duration and failure observations
+per endpoint. Inspect `failure_samples`, `failures` and `count`. Equal counts
+cannot prove that each pair describes the same request. Unknown rates are null.
+HTTP durations and socket durations each have a separate million-value budget.
+Exceeding either suppresses quantiles for that family. The summary's `limits`
+object reports exactness and groups folded into `(other)` after 200 names.
+
+For an enforced report, use a complete successful baseline and candidate,
+the same target alias, engine version and load profile, and at least 30 requests
+by default. A missing established endpoint blocks comparison. One that drops
+below the minimum yields insufficient evidence. Missing failure observations,
+grouped endpoints and unavailable relative p95 changes also prevent a pass.
+Known regressions still fail when other evidence is insufficient.
+
+```sh
+mix k6ex.report latest --baseline main --max-regression-percent 15 \
+  --require-same-endpoints --require-same-workload
+```
+
+The first flag requires identical endpoint sets including low-volume endpoints.
+The second compares the recorded script bytes by hash. Formatting or embedded
+test data changes can invalidate it. It cannot verify external imports,
+environment variables or database contents. In Elixir use
+`require_same_endpoints: true` and `require_same_workload: true` in
+`K6Ex.Report.build/2`. A metric-specific `K6Ex.Compare` policy still evaluates
+only the selected statistic and records engine verdicts separately.
+
+## Consume JSON
+
+Select a parser by `kind` and `schema_version`. Version 1 covers run, summary,
+report, comparison, statistics, application, limit and workload outline output.
+Ignore extra keys. The [JSON schema](https://github.com/c2bw/k6ex/blob/main/docs/output-v1.schema.json)
+specifies required fields and decision statuses. Internal analysis cache
+versions are independent. Use the public readers to open historical runs.

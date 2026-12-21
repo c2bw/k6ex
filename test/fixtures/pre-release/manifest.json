@@ -1,0 +1,27 @@
+{
+  "artifacts": {
+    "analysis": "analysis.json",
+    "metrics": "metrics.json",
+    "samples": "samples.ndjson.gz"
+  },
+  "created_at": "2026-12-21T17:19:27.425622Z",
+  "data_state": "complete",
+  "decoder": {},
+  "engine_status": "unknown",
+  "id": "N7jbTSO3ZAawDfJ7B9hwIA",
+  "k6ex_version": "0.1.0",
+  "label": null,
+  "max_timestamp_ns": 1767230598279434955,
+  "min_timestamp_ns": 1767230598279261460,
+  "provenance": "import",
+  "sample_count": 15,
+  "schema_version": 1,
+  "skipped_records": 0,
+  "storage": {
+    "id": "json",
+    "version": 2
+  },
+  "threshold_verdict": "unknown",
+  "time_convention": "utc_epoch_nanoseconds",
+  "unresolved_metrics": []
+}

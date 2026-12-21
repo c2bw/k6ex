@@ -1,0 +1,25 @@
+{
+  "kind": "run",
+  "schema_version": 1,
+  "id": "pZAKNnM-xRxawPAIPbiRmg",
+  "label": "baseline",
+  "provenance": "import",
+  "k6ex_version": "0.1.0",
+  "created_at": "2026-01-02T03:04:05.000000Z",
+  "engine_status": "unknown",
+  "threshold_verdict": "unknown",
+  "data_state": "complete",
+  "storage": { "id": "json", "version": 2 },
+  "sample_count": 15,
+  "skipped_records": 0,
+  "min_timestamp_ns": 1767230598279261460,
+  "max_timestamp_ns": 1767230598279434955,
+  "unresolved_metrics": [],
+  "time_convention": "utc_epoch_nanoseconds",
+  "decoder": { "mode": "strict" },
+  "artifacts": {
+    "metrics": "metrics.json",
+    "samples": "samples.ndjson.gz",
+    "analysis": "analysis.json"
+  }
+}
