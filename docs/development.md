@@ -107,7 +107,7 @@ Modules with `@moduledoc false` are internal. Everything else is covered by the 
 
 ## Vortex integration
 
-The lockfile pins Vortex 0.1.1, which ships checksums for precompiled native
+The lockfile pins Vortex 0.1.2, which ships checksums for precompiled native
 libraries. The Linux package job uses the precompiled library. Run the
 JSON-only and Vortex checks separately in this order.
 

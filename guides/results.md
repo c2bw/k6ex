@@ -63,7 +63,7 @@ mix k6ex.import samples.ndjson --label baseline
 ## Choosing storage
 
 JSON works without any native dependency. For repeated queries over a subset
-of a large run, install `{:vortex, "~> 0.1.1"}` in the environments where you
+of a large run, install `{:vortex, "~> 0.1.2"}` in the environments where you
 record and read those runs. Run `mix deps.get`. On supported platforms, Vortex
 downloads a precompiled native library and verifies its checksum. You only
 need Rust for a source build.

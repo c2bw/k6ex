@@ -217,7 +217,7 @@ add [Vortex](https://hex.pm/packages/vortex) to the same Mix environments as
 k6ex and run `mix deps.get`.
 
 ```elixir
-{:vortex, "~> 0.1.1", only: [:dev, :test]}
+{:vortex, "~> 0.1.2", only: [:dev, :test]}
 ```
 
 Choose the backend per run with `K6Ex.run(workload, storage: :vortex)` or use Mix.

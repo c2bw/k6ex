@@ -84,6 +84,6 @@ defmodule K6Ex.MixProject do
   defp vortex_dep do
     if Mix.env() == :test and System.get_env("K6EX_SKIP_VORTEX") == "1",
       do: [],
-      else: [{:vortex, "~> 0.1.1", optional: true}]
+      else: [{:vortex, "~> 0.1.2", optional: true}]
   end
 end

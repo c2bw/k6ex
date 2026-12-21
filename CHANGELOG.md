@@ -14,6 +14,11 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 - Pass single variables to k6 with `--env NAME` in `mix k6ex.run`, `k6ex.limit` and
   `k6ex.validate`.
 
+### Changed
+
+- The optional Vortex storage requires Vortex 0.1.2 or newer. If your project uses it,
+  run `mix deps.update vortex`. Saved runs stay readable.
+
 ### Fixed
 
 - `:on_progress` delivers `:vus` as an integer instead of a string. It is
