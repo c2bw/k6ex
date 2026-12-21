@@ -54,6 +54,7 @@ defmodule K6Ex.MixProject do
         "Judge runs": [K6Ex.Summary, K6Ex.Report, K6Ex.Baseline, K6Ex.Limit, K6Ex.Compare],
         "Read results": [
           K6Ex.Run,
+          K6Ex.Handle,
           K6Ex.Results,
           K6Ex.Statistics,
           K6Ex.Sample,

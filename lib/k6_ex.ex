@@ -10,12 +10,13 @@ defmodule K6Ex do
 
   The functions that take a `K6Ex.Test` first build a workload. `K6Ex.DSL` is a
   shorter way to write the same. `run/2` runs a workload or an existing script and
-  returns a `K6Ex.Run`, to read with `K6Ex.Summary` and `K6Ex.Results`.
+  returns a `K6Ex.Run`, to read with `K6Ex.Summary` and `K6Ex.Results`. `start/2`
+  does the same without blocking, for `stop/1` and `await/2`.
 
   Functions that can fail return `{:error, %K6Ex.Error{}}`.
   """
 
-  alias K6Ex.{Error, Run, Runner, Scenario, Test, Validator}
+  alias K6Ex.{Error, Handle, Run, Runner, Scenario, Test, Validator}
   alias K6Ex.Compiler.JS
 
   @typedoc "A test, or a module that implements `K6Ex.Scenario`, for example with `K6Ex.DSL`."
@@ -242,6 +243,9 @@ defmodule K6Ex do
   Fails when k6 fails, when a threshold is crossed or when the results cannot be
   stored. The error then has the run in its `run` field, if there is one.
 
+  Blocks until the run has ended. Use `start/2` to stop a run early and keep its
+  partial results.
+
   What to run:
 
     * `:profile` - a named constant load from project configuration. Explicit run options win
@@ -280,22 +284,90 @@ defmodule K6Ex do
   def run(input, opts \\ [])
 
   def run(input, opts) do
-    with {:ok, opts} <- K6Ex.Config.resolve(opts), do: run_resolved(input, opts)
+    with {:ok, handle} <- start(input, opts), do: await(handle)
   end
 
-  defp run_resolved(%Test{} = test, opts) do
+  @doc """
+  Starts a run without waiting for it. Takes the same input and options as `run/2`.
+
+      {:ok, handle} = K6Ex.start(workload, base_url: "http://127.0.0.1:4000")
+      Process.sleep(5_000)
+      :ok = K6Ex.stop(handle)
+      {:error, %K6Ex.Error{kind: :cancelled, run: run}} = K6Ex.await(handle)
+      {:ok, summary} = K6Ex.Summary.build(run)
+
+  Mistakes in the workload or the options are returned here, and nothing starts.
+  Everything found later, such as an unreadable script or a missing k6, is
+  returned by `await/2`.
+
+  The calling process owns the run. When it ends, for whatever reason, k6 is
+  stopped and the partial run is saved, as with `run/2`. The owner gets no messages
+  it has not asked for. The result is kept until it is awaited or the owner ends,
+  so a long-lived process should await every run it starts.
+  """
+  @spec start(workload() | Path.t(), keyword()) :: {:ok, Handle.t()} | {:error, Error.t()}
+  def start(input, opts \\ []) do
+    with {:ok, opts} <- K6Ex.Config.resolve(opts), do: start_resolved(input, opts)
+  end
+
+  @doc """
+  Asks a run to stop and returns at once. Use `await/2` for the result.
+
+  k6 gets a TERM signal, and is killed if it is still there after `:grace_period`.
+  The samples written so far are stored as a partial run. `await/2` returns
+  `{:error, %K6Ex.Error{kind: :cancelled}}` with that run, or with `run: nil` when
+  the run directory did not exist yet. A stop before k6 has started prevents it
+  from starting.
+
+  Any process can stop a run, more than once and also after it has ended. When k6
+  has already exited, the stop has no effect: the results are stored completely
+  and `await/2` returns what the run would have returned without it.
+  """
+  @spec stop(Handle.t()) :: :ok
+  def stop(%Handle{} = handle), do: Handle.stop(handle)
+
+  @doc """
+  Waits for a run from `start/2` and returns its result, exactly as `run/2` would.
+
+  Only the process that started the run can await it. Another one gets an
+  `ArgumentError`, as with `Task.await/2`.
+
+  The timeout is in milliseconds. When it passes, the caller exits with
+  `{:timeout, {K6Ex, :await, [handle, timeout]}}`, like `Task.await/2` and
+  `GenServer.call/3`. This is not the `:timeout` option, which stops k6 and is
+  returned as an error. The exit itself neither stops the run nor loses the
+  result, so an owner that catches it can await again:
+
+      try do
+        K6Ex.await(handle, 5_000)
+      catch
+        :exit, {:timeout, _} -> :still_running
+      end
+
+  An owner that does not catch it ends, which stops k6.
+
+  The result is returned once. Another await then returns
+  `{:error, %K6Ex.Error{kind: :already_awaited}}` at once. If the internal process
+  of the run crashes, the error has the kind `:spawn_failure`.
+  """
+  @spec await(Handle.t(), timeout()) :: {:ok, Run.t()} | {:error, Error.t()}
+  def await(%Handle{} = handle, timeout \\ :infinity)
+      when timeout == :infinity or (is_integer(timeout) and timeout >= 0),
+      do: Handle.await(handle, timeout)
+
+  defp start_resolved(%Test{} = test, opts) do
     with {:ok, js, declared} <- JS.prepare(test),
          :ok <- validate_runner_url(opts) do
-      Runner.run({:generated, js, test.name, declared}, opts)
+      Runner.start({:generated, js, test.name, declared}, opts)
     else
       error -> specification(error)
     end
   end
 
-  defp run_resolved(module, opts) when is_atom(module),
-    do: module |> resolve(&run_resolved(&1, opts)) |> specification()
+  defp start_resolved(module, opts) when is_atom(module),
+    do: module |> resolve(&start_resolved(&1, opts)) |> specification()
 
-  defp run_resolved(path, opts), do: Runner.run(path, opts)
+  defp start_resolved(path, opts), do: Runner.start(path, opts)
 
   defp flow_steps(fun) do
     empty = new("flow")

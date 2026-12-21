@@ -25,8 +25,9 @@ defmodule K6Ex.Error do
       stop as it should
     * `:threshold_failed` - k6 finished, and a threshold was crossed
     * `:nonzero_exit` - k6 failed for another reason. See the log of the run
-    * `:timeout`, `:cancelled` - the run was stopped by `:timeout`, or because the
-      calling process ended
+    * `:timeout`, `:cancelled` - the run was stopped by the `:timeout` option, or by
+      `K6Ex.stop/1`
+    * `:already_awaited` - an earlier `K6Ex.await/2` has returned the result
     * `:invalid_output` - samples are missing or damaged
     * `:storage_failure` - a file could not be written
     * `:incompatible_schema` - the run was saved in an unknown format

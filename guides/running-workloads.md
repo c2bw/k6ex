@@ -60,6 +60,36 @@ The equivalent Elixir option is `profile: :smoke`. The results directory also
 applies to imports and latest-run lookup. Doctor probes the configured engine
 and directory. It only connects to a target when given `--base-url` explicitly.
 
+## Stop a run early
+
+`K6Ex.run/2` blocks until k6 has finished. `K6Ex.start/2` takes the same input and
+options, and returns a handle.
+
+```elixir
+{:ok, handle} = K6Ex.start("load/checkout.js", vus: 20, duration: "10m")
+
+# From any process, for example when an alert fires
+:ok = K6Ex.stop(handle)
+
+case K6Ex.await(handle) do
+  {:ok, run} -> run
+  {:error, %K6Ex.Error{kind: :cancelled, run: partial}} -> partial
+end
+```
+
+- A stop sends TERM, and KILL after `:grace_period`. The run is saved with the
+  engine status `cancelled` and the samples written so far. The `run` is `nil` when
+  the stop came before the run directory existed.
+- If k6 has already exited, the stop has no effect. Its results are stored
+  completely and `await/2` returns them.
+- The process that calls `start/2` owns the run. Only the owner can await it, and
+  k6 stops when the owner ends. Start the run from a long-lived process if the
+  caller, such as a web request, ends sooner.
+- `await/2` waits forever by default. With a timeout it exits like `Task.await/2`.
+  The run continues, and an owner that catches the exit can await again.
+- The result is returned once. A second await returns an error of the kind
+  `:already_awaited`.
+
 ## Decide what to retain
 
 Choose `:retention` in Elixir or pass `--retention` to run or limit.
@@ -76,7 +106,8 @@ It removes the runner's script copy, logs, engine summary, metrics and samples
 after analysis, including on threshold failure. It leaves the original script
 alone. A finished minimal run has data state `summary_only`. You can inspect it
 and generate an informational report. Sample queries, named baselines and
-regression gates require retained data. If its cached analysis is lost, the
+regression gates require retained data. A run that was stopped early stays
+`partial`, also without its samples. If its cached analysis is lost, the
 summary cannot be rebuilt.
 
 **Minimal is a retention policy, not a sanitizer.** During execution data is

@@ -139,6 +139,54 @@ defmodule K6Ex.RunnerRealTest do
     assert [%{value: 1}] = Enum.to_list(Results.samples(run, metric: "started"))
   end
 
+  @tag :tmp_dir
+  test "a stopped run ends early and keeps the samples written so far", %{tmp_dir: directory} do
+    script = Path.join(directory, "long.js")
+
+    File.write!(script, """
+    import { sleep } from 'k6';
+    import { Counter } from 'k6/metrics';
+    const started = new Counter('started');
+    export const options = {
+      vus: 2,
+      duration: '60s',
+      thresholds: { started: ['count<1'] },
+    };
+    export default function () {
+      started.add(1);
+      sleep(0.1);
+    }
+    """)
+
+    test = self()
+    results = Path.join(directory, "runs")
+    options = [results_dir: results, on_progress: &send(test, {:progress, &1})]
+    assert {:ok, handle} = K6Ex.start(script, options)
+    # The samples of k6 reach the file about once a second.
+    assert_receive {:progress, %{vus: 2, iterations: iterations}} when iterations > 0, 15_000
+    Process.sleep(1_500)
+
+    [id] = File.ls!(results)
+    assert processes(id) != []
+    assert K6Ex.stop(handle) == :ok
+    assert {:error, %Error{kind: :cancelled, exit_status: 105, run: run}} = K6Ex.await(handle)
+
+    assert run.manifest["engine_status"] == "cancelled"
+    assert run.manifest["data_state"] == "partial"
+    assert run.manifest["duration_ms"] in 1_500..30_000
+    assert {:ok, reopened} = Results.open(run.path)
+    assert Enum.count(Results.samples(reopened, metric: "started")) > 10
+    assert {:ok, %{"iterations" => count}} = K6Ex.Summary.build(reopened)
+    assert count > 10
+    assert processes(id) == []
+  end
+
+  # The run directory is in the command lines of k6 and its shell.
+  defp processes(id) do
+    {lines, _} = System.cmd("ps", ["-A", "-ww", "-o", "args="])
+    lines |> String.split("\n") |> Enum.filter(&String.contains?(&1, id))
+  end
+
   defp respond(listener) do
     {:ok, socket} = :gen_tcp.accept(listener, 10_000)
     {:ok, request_line} = read_request(socket, "")

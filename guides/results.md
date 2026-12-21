@@ -135,6 +135,11 @@ copy. After investigating it, use `mix k6ex.import ... --salvage` to record a
 separate partial run with a skipped-record count. Running k6 again is a separate
 action that can repeat workload side effects.
 
+A run ended by `K6Ex.stop/1`, or because its owner process ended, has the engine
+status `cancelled` and the data state `partial`. Its samples can be read like
+those of a run that reached its `:timeout`. Only `K6Ex.await/2` returns the run,
+so after the death of the owner look for it in the results directory.
+
 If the Elixir VM or machine stops mid-run, reopening the run on the same Linux
 machine reports `interrupted`, and any samples written so far are listed as the
 `raw` artifact. A run that is still active keeps showing `running`. Recover the

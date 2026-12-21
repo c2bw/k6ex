@@ -1,7 +1,7 @@
 defmodule K6Ex.Runner do
   @moduledoc false
 
-  alias K6Ex.{Error, Execution, Manifest, Progress, Results, Run, Telemetry, Validator}
+  alias K6Ex.{Error, Execution, Handle, Manifest, Progress, Results, Run, Telemetry, Validator}
 
   @options [
     :base_url,
@@ -34,23 +34,13 @@ defmodule K6Ex.Runner do
 
   @spec run(input(), keyword()) :: {:ok, Run.t()} | {:error, Error.t()}
   def run(input, options) do
-    caller = self()
-    result_ref = make_ref()
+    with {:ok, handle} <- start(input, options), do: Handle.await(handle, :infinity)
+  end
 
-    {owner, owner_monitor} =
-      spawn_monitor(fn ->
-        caller_monitor = Process.monitor(caller)
-        send(caller, {result_ref, run_owned(input, options, caller_monitor)})
-      end)
-
-    receive do
-      {^result_ref, result} ->
-        Process.demonitor(owner_monitor, [:flush])
-        result
-
-      {:DOWN, ^owner_monitor, :process, ^owner, _reason} ->
-        {:error, error(:spawn_failure, "k6 execution owner stopped unexpectedly")}
-    end
+  @spec start(input(), keyword()) :: {:ok, Handle.t()} | {:error, Error.t()}
+  def start(input, options) do
+    with {:ok, options} <- validate_options(options),
+         do: {:ok, Handle.start(&run_owned(input, options, &1))}
   end
 
   @spec tested_versions() :: [String.t()]
@@ -70,21 +60,20 @@ defmodule K6Ex.Runner do
       Task.async(fn ->
         with {:ok, options} <- validate_options(if(path, do: [k6_path: path], else: [])),
              {:ok, executable} <- executable(options.k6_path),
-             {:ok, version} <- version(executable, options, make_ref()),
+             {:ok, version} <- version(executable, options, {make_ref(), make_ref()}),
              do: {:ok, executable, version}
       end)
 
     Task.await(task, :infinity)
   end
 
-  defp run_owned(input, options, caller_monitor) do
-    with {:ok, options} <- validate_options(options),
-         :ok <- Results.storage_available(options.storage),
+  defp run_owned(input, options, cancel) do
+    with :ok <- Results.storage_available(options.storage),
          {:ok, script} <- prepare_script(input, options.retain_script),
          {:ok, executable} <- executable(options.k6_path),
-         {:ok, version} <- version(executable, options, caller_monitor),
+         {:ok, version} <- version(executable, options, cancel),
          {:ok, run} <- create_run(script, options, version) do
-      result = run_script(run, script, executable, version, options, caller_monitor)
+      result = run_script(run, script, executable, version, options, cancel)
       if options.retention == :minimal, do: K6Ex.Retention.finish(result), else: result
     end
   end
@@ -266,7 +255,7 @@ defmodule K6Ex.Runner do
     end
   end
 
-  defp version(executable, options, caller_monitor) do
+  defp version(executable, options, cancel) do
     probe = %{
       timeout: @version_timeout,
       max_log_bytes: 4096,
@@ -275,14 +264,16 @@ defmodule K6Ex.Runner do
       env: child_env(options)
     }
 
-    result = Execution.run([executable, "version"], caller_monitor, probe)
+    result = Execution.run([executable, "version"], cancel, probe)
 
-    with %{exit_status: 0, interruption: nil, failure: nil} <- result,
+    # k6 may answer despite the signal, or just before it. It must not start then.
+    with false <- result.cancelled or Execution.cancelled?(cancel),
+         %{exit_status: 0, interruption: nil, failure: nil} <- result,
          [_, version] <- Regex.run(~r/\bk6\S* v(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)/, result.tail) do
       {:ok, version}
     else
-      %{interruption: :cancelled} ->
-        {:error, error(:cancelled, "the caller exited before the k6 run began")}
+      true ->
+        {:error, error(:cancelled, "the run was stopped before k6 started")}
 
       _ ->
         {:error, error(:spawn_failure, "could not verify the k6 executable with `k6 version`")}
@@ -317,7 +308,7 @@ defmodule K6Ex.Runner do
     end
   end
 
-  defp run_script(run, script, executable, version, options, caller_monitor) do
+  defp run_script(run, script, executable, version, options, cancel) do
     started_at = now()
 
     with {:ok, path, artifacts} <- stage_script(run, script),
@@ -327,7 +318,7 @@ defmodule K6Ex.Runner do
              "started_at" => started_at,
              "artifacts" => artifacts
            }) do
-      execute(run, script, path, executable, version, options, caller_monitor)
+      execute(run, script, path, executable, version, options, cancel)
     end
   end
 
@@ -354,7 +345,7 @@ defmodule K6Ex.Runner do
 
   defp save_script(_run, %{source: :external, path: path}), do: {:ok, path}
 
-  defp execute(run, script, path, executable, version, options, caller_monitor) do
+  defp execute(run, script, path, executable, version, options, cancel) do
     raw_path = Path.join(run.path, "raw.ndjson")
 
     argv =
@@ -378,7 +369,7 @@ defmodule K6Ex.Runner do
     exec_options = Map.merge(options, %{cwd: Path.dirname(path), env: child_env(options)})
     progress = Progress.start(raw_path, options.on_progress)
     collector = Telemetry.start(options.telemetry, options.query_events)
-    result = Execution.run(argv, caller_monitor, exec_options)
+    result = Execution.run(argv, cancel, exec_options)
     application = Telemetry.stop(collector)
     Progress.stop(progress)
     finished_at = now()
@@ -519,8 +510,14 @@ defmodule K6Ex.Runner do
   defp outcome(%{interruption: :timeout}, _version),
     do: {"timed_out", "unknown", error(:timeout, "the k6 run exceeded its wall-clock timeout")}
 
-  defp outcome(%{interruption: :cancelled}, _version),
-    do: {"cancelled", "unknown", error(:cancelled, "the caller exited during the k6 run")}
+  defp outcome(%{interruption: :cancelled} = result, version) do
+    # k6 exits with 105 when a signal ends it, also with crossed thresholds. With
+    # 99 it had finished just before the signal arrived.
+    if result.exit_status == 99 and supported?(version),
+      do: outcome(%{result | interruption: nil}, version),
+      else:
+        {"cancelled", "unknown", error(:cancelled, "the k6 run was stopped before it finished")}
+  end
 
   defp outcome(%{failure: :spawn_failure}, _version),
     do: {"failed", "unknown", error(:spawn_failure, "could not launch k6")}

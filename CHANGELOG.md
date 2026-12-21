@@ -5,10 +5,17 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 
 ## Unreleased
 
+### Added
+
+- Start a run without blocking with `K6Ex.start/2`, stop it early with
+  `K6Ex.stop/1` and read its partial results from `K6Ex.await/2`.
+
 ### Fixed
 
 - `:on_progress` delivers `:vus` as an integer instead of a string. It is
   still `nil` before the first sample.
+- k6 no longer starts when the calling process ends at the last moment of the
+  k6 version check.
 
 ## 0.1.0
 

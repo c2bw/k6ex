@@ -73,6 +73,15 @@ You can read `summary["latency_ms"]["p95"]` directly in your code.
 If a threshold fails, `K6Ex.run/2` returns `{:error, %K6Ex.Error{}}` with the
 recorded run in `error.run`.
 
+To end a run early and keep what it measured, start it without blocking.
+
+```elixir
+{:ok, handle} = K6Ex.start(workload, base_url: "http://127.0.0.1:4000")
+# Later, from any process
+:ok = K6Ex.stop(handle)
+{:error, %K6Ex.Error{kind: :cancelled, run: partial}} = K6Ex.await(handle)
+```
+
 When Phoenix runs in the same BEAM VM as your test, pass `telemetry: true` to
 `K6Ex.run/2` to see how much time each route spends in database queries. For example, this
 products page reads prices 40 times per request.
