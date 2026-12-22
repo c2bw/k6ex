@@ -17,6 +17,8 @@ defmodule Mix.Tasks.K6ex.Report do
       `--max-error-points`
     * `--require-same-endpoints` - require identical endpoint names
     * `--require-same-workload` - require matching script hashes
+    * `--require-same-quantiles` - require that both runs have exact quantiles, or both
+      approximate ones
     * `--output` - write to a file instead of stdout
     * `--json` - print the report as JSON
     * `--results-dir` - where `latest` looks, `.k6ex/runs` by default
@@ -34,7 +36,8 @@ defmodule Mix.Tasks.K6ex.Report do
     :min_samples,
     :max_error_points,
     :require_same_workload,
-    :require_same_endpoints
+    :require_same_endpoints,
+    :require_same_quantiles
   ]
 
   @impl Mix.Task
@@ -43,6 +46,7 @@ defmodule Mix.Tasks.K6ex.Report do
       baseline: :string,
       require_same_endpoints: :boolean,
       require_same_workload: :boolean,
+      require_same_quantiles: :boolean,
       allow_missing_baseline: :boolean,
       max_regression_percent: :float,
       min_delta_ms: :float,

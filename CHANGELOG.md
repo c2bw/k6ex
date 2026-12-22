@@ -3,6 +3,23 @@
 k6ex follows [Semantic Versioning](https://semver.org). See the
 [stability policy](README.md#stability) for the public API guarantees.
 
+## Unreleased
+
+### Added
+
+- Calculate quantiles of runs of any size with `quantile_mode: :auto` or `:approximate` in
+  `K6Ex.Statistics` and `K6Ex.Compare`, and with `--quantile-mode` in `mix k6ex.compare`.
+  Approximate quantiles are within 1% of the exact ones. `"quantiles"` in the report says which
+  method was used. The default is still `:exact`.
+- Require the same quantile method in regression gates with `:require_same_quantiles`.
+
+### Changed
+
+- Summaries and reports of more than 1,000,000 requests, or socket events, have approximate
+  quantiles where they had none. `"quantiles"` in the summary names the method, and
+  `"http_exact"` and `"socket_exact"` are still `false`. A regression gate on such runs is
+  `insufficient` only when the change is too close to the limit.
+
 ## 0.1.1
 
 ### Added

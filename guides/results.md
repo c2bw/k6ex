@@ -16,7 +16,8 @@ k6:
 Counters sum increments (reporting `per_second` only over an explicit positive
 window), rates report nonzero ratios, gauges select the last value by
 timestamp then sequence, and trends compute exact linearly interpolated
-quantiles up to `:max_exact_samples` (100,000 by default). Pass `quantiles: []`
+quantiles up to `:max_exact_samples` (100,000 by default). For more samples, see
+[large runs](#large-runs). Pass `quantiles: []`
 for bounded streaming min/max/mean without retaining values, or `:group_by` to
 group by a tag (up to `:max_groups`, 100 by default).
 
@@ -37,6 +38,73 @@ mismatched or missing profile, target, k6 version, unit, or data completeness
 evidence marks the policy `incompatible` and exits nonzero. k6ex cannot read the
 load profile inside an existing script, so run both sides with `--vus` and
 `--duration`, plus the same `--target-alias`, to use the gate on them.
+
+## Large runs
+
+An exact quantile needs every value. That is about 32 bytes of memory each while it is
+calculated, so exact quantiles have a limit. Beyond it, choose with `:quantile_mode`:
+
+```elixir
+{:ok, stats} =
+  K6Ex.Statistics.calculate(run, "http_req_duration", group_by: "name", quantile_mode: :auto)
+
+stats["quantiles"]
+# %{"method" => "approximate", "algorithm" => "ddsketch", "samples" => 10_000_000,
+#   "accuracy" => %{"relative_error" => 0.01, "guaranteed" => true}}
+```
+
+| Mode | Quantiles | Memory |
+| --- | --- | --- |
+| `:exact` (default of `K6Ex.Statistics` and `K6Ex.Compare`) | Exact, or an `:analysis_limit` error beyond `:max_exact_samples` | Grows with the samples up to the limit |
+| `:approximate` | Within `:relative_accuracy` (1%) from the first sample | Bounded |
+| `:auto` (what `K6Ex.Summary` uses, up to 1,000,000) | Exact up to the limit, then approximate | Bounded |
+| `:none` | None. Count, bounds and mean only | Constant |
+
+A summary, and so a report, of more than 1,000,000 requests has approximate quantiles.
+`K6Ex.Summary.text/1` and the Markdown report say so. Counts, bounds and means are always
+exact.
+
+### The method
+
+Approximate quantiles use [DDSketch](https://www.vldb.org/pvldb/vol12/p2195-masson.pdf). It counts
+values in bins whose bounds grow by a constant factor. An estimate is off by at most 1% of
+the exact quantile: with 1%, an exact p99 of 200 ms is reported between 198 and 202 ms. This
+is a bound and not a typical error, and it holds for p99.9 as it does for p50. It also holds for
+the interpolation between two ranks, except between a negative and a positive value. Neither
+the order of the samples nor how they are split into parts changes the result.
+
+Errors measured on 1,000,000 values with `mix run scripts/quantile-accuracy.exs`:
+
+| Distribution | p50 | p95 | p99 | p99.9 | Bins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Uniform | 0.67% | 0.64% | 0.76% | 0.10% | 530 |
+| Normal | 0.83% | 0.86% | 0.73% | 0.77% | 87 |
+| Log-normal | 0.94% | 0.51% | 0.97% | 0.86% | 355 |
+| Heavy tail (Pareto) | 0.22% | 0.43% | 0.24% | 0.74% | 492 |
+| Rare spikes | 0.15% | 0.35% | 0.71% | 0.00% | 6 |
+| Values below 1e-9 | 0.34% | 0.37% | 0.25% | 0.65% | 524 |
+
+Each of these sketches takes less than 20 kB. `:max_sketch_bins` limits all groups
+together. Memory grows with the number of groups and the spread of their values, not with the
+number of samples. If values differ by more than a factor of 10^35, the smallest share a bin
+and `"guaranteed"` becomes `false`. Values closer to zero than 2.2e-308 count as zero.
+
+The other candidates did not fit as well. A t-digest is often closer near p99.9, but has no
+bound to rely on in a regression gate, and its result depends on the order of the
+samples. An HDR histogram has the same kind of bound, but needs integers and a range that
+is known in advance.
+
+### Regression gates
+
+A gate must not fail or pass because of the method. With approximate quantiles, `K6Ex.Compare`
+and `K6Ex.Report` therefore look at the range of changes that the accuracy allows. The gate fails when the
+whole range is over the limit, passes when the whole range is within it, and is `insufficient`
+otherwise. With 1% on both sides the range is about 4 points wide, so either allow for that in the
+limit or use a smaller `:relative_accuracy` with `K6Ex.Compare`.
+
+An exact and an approximate run can be compared this way. The report lists a `quantile_method`
+difference. `require_same_quantiles: true`, or `--require-same-quantiles`, makes such a gate
+`incompatible`. It always is when the accuracy of a side is unknown.
 
 ## Read samples
 

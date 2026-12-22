@@ -11,16 +11,38 @@ defmodule K6Ex.Statistics do
   exclusive end. Empty selections have a count of zero and unavailable
   statistical values. For grouped selections, only observed groups appear.
 
-  By default, exact quantiles retain at most 100,000 samples across all groups.
-  Pass `quantiles: []` to calculate trend bounds and mean without retaining
-  values. Grouping by a tag allows up to 100 groups by default. Change these
-  limits with `:max_exact_samples` and `:max_groups`.
+  Grouping by a tag allows up to 100 groups by default. Change this with `:max_groups`.
+
+  ## Large runs
+
+  `:quantile_mode` decides how trend quantiles are calculated:
+
+    * `:exact` (default) - keeps every value, at most `:max_exact_samples` (100,000) across all
+      groups. More values are an `:analysis_limit` error, never an estimate
+    * `:approximate` - counts values in a DDSketch of bounded size
+    * `:auto` - is exact up to `:max_exact_samples` and approximate beyond it
+    * `:none` - only count, bounds and mean, like `quantiles: []`
+
+  An approximate quantile is within `:relative_accuracy` (0.01, so 1%) of the exact one. The
+  order of the samples does not change it. `"quantiles"` in the report says which method was
+  used, and its accuracy. All groups together keep at most `:max_sketch_bins` (2,000,000, about
+  100 MB). See [large runs](results.html#large-runs) for the method.
   """
 
   alias K6Ex.{Error, Query, Results, Run}
+  alias K6Ex.Statistics.{Accumulator, Pool}
 
   @query_keys [:tags, :from_ns, :until_ns]
-  @options @query_keys ++ [:group_by, :max_groups, :max_exact_samples, :quantiles]
+  @options @query_keys ++
+             [
+               :group_by,
+               :max_groups,
+               :max_exact_samples,
+               :quantiles,
+               :quantile_mode,
+               :relative_accuracy,
+               :max_sketch_bins
+             ]
   @metric_types ~w(counter rate trend gauge)
 
   @doc """
@@ -63,7 +85,9 @@ defmodule K6Ex.Statistics do
          max_exact when is_integer(max_exact) and max_exact > 0 <-
            Keyword.get(opts, :max_exact_samples, 100_000),
          quantiles when is_list(quantiles) <- Keyword.get(opts, :quantiles, [0.5, 0.95, 0.99]),
-         true <- Enum.all?(quantiles, &(is_number(&1) and &1 >= 0 and &1 <= 1)) do
+         true <- Enum.all?(quantiles, &(is_number(&1) and &1 >= 0 and &1 <= 1)),
+         {:ok, mode} <- quantile_options(opts) do
+      quantiles = if mode == :none, do: [], else: quantiles
       duration = duration_seconds(query)
 
       {:ok,
@@ -73,11 +97,34 @@ defmodule K6Ex.Statistics do
          max_groups: max_groups,
          max_exact: max_exact,
          quantiles: quantiles,
+         pool:
+           [mode: if(quantiles == [], do: :none, else: mode), max_exact: max_exact] ++
+             pool_options(opts),
          duration: duration
        }}
     else
       _ -> fail(run, :invalid_options, "Invalid statistics options")
     end
+  end
+
+  @doc false
+  # Checks the options that `K6Ex.Analytics` shares.
+  def quantile_options(opts) do
+    mode = Keyword.get(opts, :quantile_mode, :exact)
+    accuracy = Keyword.get(opts, :relative_accuracy, 0.01)
+    bins = Keyword.get(opts, :max_sketch_bins, 2_000_000)
+
+    if mode in Pool.modes() and is_number(accuracy) and accuracy >= 0.0001 and accuracy <= 0.5 and
+         is_integer(bins) and bins > 0,
+       do: {:ok, mode},
+       else: :error
+  end
+
+  @doc false
+  def pool_options(opts) do
+    for {from, to} <- [relative_accuracy: :relative_accuracy, max_sketch_bins: :max_bins],
+        Keyword.has_key?(opts, from),
+        do: {to, opts[from]}
   end
 
   defp duration_seconds(%Query{from_ns: from, until_ns: until})
@@ -96,46 +143,62 @@ defmodule K6Ex.Statistics do
     do: fail(run, :unsupported_metric, "Stored metric has an unsupported type")
 
   defp collect(run, config, type) do
-    retain? = type == "trend" and config.quantiles != []
-
     fields = if type == "gauge", do: [:value, :timestamp_ns, :seq], else: [:value]
     fields = if config.group, do: [:tags | fields], else: fields
     query = %{config.query | fields: fields}
+    initial = if type == "trend", do: Pool.new(config.pool), else: %{}
 
-    case Results.reduce_samples(run, query, {%{}, 0}, fn sample, acc ->
-           accumulate(acc, sample, type, config, retain?)
-         end) do
-      {:ok, {groups, _retained}} when is_map(groups) ->
-        {:ok, groups}
-
-      {:ok, {:limit, :groups}} ->
+    case Results.reduce_samples(run, query, initial, &accumulate(&2, &1, type, config)) do
+      {:ok, {:limit, :max_groups}} ->
         fail(run, :analysis_limit, "Tag group limit exceeded", :max_groups)
 
-      {:ok, {:limit, :samples}} ->
-        fail(run, :analysis_limit, "Exact quantile sample limit exceeded", :max_exact_samples)
+      {:ok, {:limit, :max_exact_samples}} ->
+        fail(
+          run,
+          :analysis_limit,
+          "Exact quantile sample limit exceeded. Raise :max_exact_samples, or use " <>
+            "quantile_mode: :auto for approximate quantiles",
+          :max_exact_samples
+        )
+
+      {:ok, {:limit, :max_sketch_bins}} ->
+        fail(
+          run,
+          :analysis_limit,
+          "Approximate quantiles of all groups exceed :max_sketch_bins",
+          :max_sketch_bins
+        )
+
+      {:ok, groups} ->
+        {:ok, groups}
 
       {:error, error} ->
         fail(run, :invalid_output, "Could not read metric samples", error)
     end
   end
 
-  defp accumulate({_groups, retained}, _sample, _type, config, true)
-       when retained >= config.max_exact,
-       do: {:halt, {:limit, :samples}}
-
-  defp accumulate({groups, retained}, sample, type, config, retain?) do
+  defp accumulate(groups, sample, type, config) do
     key = group_key(config.group, Map.get(sample, :tags))
-    retained = if retain?, do: retained + 1, else: retained
+    known = if type == "trend", do: groups.keys, else: groups
 
-    case Map.fetch(groups, key) do
-      {:ok, current} ->
-        {:cont, {Map.put(groups, key, add(type, current, sample, retain?)), retained}}
+    cond do
+      not is_map_key(known, key) and map_size(known) >= config.max_groups ->
+        {:halt, {:limit, :max_groups}}
 
-      :error when map_size(groups) >= config.max_groups ->
-        {:halt, {:limit, :groups}}
+      type == "trend" ->
+        case Pool.add(groups, key, sample.value) do
+          {:ok, pool} -> {:cont, pool}
+          limit -> {:halt, limit}
+        end
 
-      :error ->
-        {:cont, {Map.put(groups, key, initial(type, sample, retain?)), retained}}
+      true ->
+        group =
+          case groups do
+            %{^key => current} -> add(type, current, sample)
+            _ -> initial(type, sample)
+          end
+
+        {:cont, Map.put(groups, key, group)}
     end
   end
 
@@ -143,30 +206,17 @@ defmodule K6Ex.Statistics do
   defp group_key(key, tags) when is_map(tags), do: Map.fetch(tags, key)
   defp group_key(_key, _tags), do: :error
 
-  defp initial("counter", sample, _), do: {1, sample.value}
-  defp initial("rate", sample, _), do: {1, nonzero(sample.value)}
+  defp initial("counter", sample), do: {1, sample.value}
+  defp initial("rate", sample), do: {1, nonzero(sample.value)}
 
-  defp initial("trend", sample, retain?) do
-    value = sample.value
-    {1, value, value, value, retain([], value, retain?)}
-  end
-
-  defp initial("gauge", sample, _) do
+  defp initial("gauge", sample) do
     {1, sample.value, sample.value, {{sample.timestamp_ns, sample.seq}, sample.value}}
   end
 
-  defp add("counter", {count, sum}, sample, _), do: {count + 1, sum + sample.value}
-  defp add("rate", {count, sum}, sample, _), do: {count + 1, sum + nonzero(sample.value)}
+  defp add("counter", {count, sum}, sample), do: {count + 1, sum + sample.value}
+  defp add("rate", {count, sum}, sample), do: {count + 1, sum + nonzero(sample.value)}
 
-  defp add("trend", {count, smallest, largest, mean, values}, sample, retain?) do
-    value = sample.value
-    count = count + 1
-
-    {count, min(smallest, value), max(largest, value), running_mean(mean, value, count),
-     retain(values, value, retain?)}
-  end
-
-  defp add("gauge", {count, smallest, largest, {key, _} = latest}, sample, _) do
+  defp add("gauge", {count, smallest, largest, {key, _} = latest}, sample) do
     value = sample.value
     sample_key = {sample.timestamp_ns, sample.seq}
     latest = if sample_key > key, do: {sample_key, value}, else: latest
@@ -176,19 +226,14 @@ defmodule K6Ex.Statistics do
   defp nonzero(value) when value == 0, do: 0
   defp nonzero(_value), do: 1
 
-  defp retain(values, value, true), do: [value | values]
-  defp retain(values, _value, false), do: values
-
-  defp running_mean(mean, value, count)
-       when (mean >= 0 and value >= 0) or (mean <= 0 and value <= 0),
-       do: mean + (value - mean) / count
-
-  defp running_mean(mean, value, count), do: mean * ((count - 1) / count) + value / count
-
   defp report(groups, type, contains, config) do
+    {groups, method} =
+      if type == "trend", do: {groups.keys, Pool.describe(groups)}, else: {groups, nil}
+
     {statistics, group_rows} = render_groups(groups, type, config)
 
     %{
+      "quantiles" => method,
       "kind" => "statistics",
       "schema_version" => 1,
       "metric" => config.query.metric,
@@ -259,16 +304,16 @@ defmodule K6Ex.Statistics do
     %{"count" => 0, "min" => nil, "max" => nil, "mean" => nil, "quantiles" => quantiles}
   end
 
-  defp render("trend", {count, smallest, largest, mean, values}, config) do
-    sorted = values |> Enum.sort() |> List.to_tuple()
-    quantiles = Map.new(config.quantiles, &{quantile_key(&1), quantile(sorted, count, &1)})
+  defp render("trend", acc, config) do
+    values = Accumulator.quantiles(acc, config.quantiles)
 
     %{
-      "count" => count,
-      "min" => smallest,
-      "max" => largest,
-      "mean" => mean,
-      "quantiles" => quantiles
+      "count" => acc.count,
+      "min" => acc.min,
+      "max" => acc.max,
+      "mean" => acc.mean,
+      "quantiles" =>
+        config.quantiles |> Enum.map(&quantile_key/1) |> Enum.zip(values) |> Map.new()
     }
   end
 

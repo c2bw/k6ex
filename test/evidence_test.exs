@@ -22,11 +22,35 @@ defmodule K6Ex.EvidenceTest do
     end
   end
 
-  test "socket budget counts without retaining after the cap" do
-    t = %{Summary.initial() | live_count: 1_000_000}
-    t = Summary.add(%{metric: "channel_push_duration", tags: %{}, value: 1}, t)
-    assert [{1, []}] = Map.values(t.live)
-    assert [%{"count" => 1, "latency_ms" => nil}] = Summary.analyze(t)["live_view"]
+  test "HTTP and socket budgets turn into sketches after the cap, independently" do
+    initial = Summary.initial()
+    small = %{initial | sockets: %{initial.sockets | max_exact: 100}}
+
+    totals =
+      for n <- 1..1_000,
+          metric <- ["channel_push_duration", "http_req_duration"],
+          reduce: small do
+        t -> Summary.add(%{metric: metric, tags: %{"name" => "a"}, value: n}, t)
+      end
+
+    assert totals.sockets.retained == 0
+    assert %{values: [], count: 1_000} = totals.sockets.keys["a (unnamed)"]
+    summary = Summary.analyze(totals)
+    assert %{"http_exact" => true, "socket_exact" => false} = summary["limits"]
+    assert [%{"count" => 1_000, "latency_ms" => socket}] = summary["live_view"]
+    assert_in_delta socket["p95"], 950.05, 9.6
+    assert socket["max"] == 1_000
+    assert_in_delta summary["latency_ms"]["p95"], 950.05, 1.0e-9
+
+    assert %{
+             "http" => %{"method" => "exact", "samples" => 1_000},
+             "socket" => %{
+               "method" => "approximate",
+               "algorithm" => "ddsketch",
+               "samples" => 1_000,
+               "accuracy" => %{"relative_error" => 0.01, "guaranteed" => true}
+             }
+           } = summary["quantiles"]
   end
 
   test "policy detects disappearing endpoints and absent hashes", %{tmp_dir: root} do

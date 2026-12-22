@@ -50,6 +50,6 @@ dsl = [
 
 [
   inputs: ["{mix,.formatter}.exs", "{lib,test,bench,examples,scripts}/**/*.{ex,exs}"],
-  locals_without_parens: dsl,
+  locals_without_parens: [check: 1, all: :*] ++ dsl,
   export: [locals_without_parens: dsl]
 ]

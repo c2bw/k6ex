@@ -21,9 +21,15 @@ defmodule K6Ex.Report do
   Missing endpoints with at least the minimum baseline count block a gate.
   Use `:require_same_endpoints` for exact sets and `:require_same_workload` for
   identical recorded script hashes. Both are off by default.
+
+  Runs with more than 1,000,000 requests have approximate quantiles, see `K6Ex.Summary`. A p95
+  then counts as a regression only when even the smallest change that the accuracy allows is too
+  large. When only the largest is, the gate is `insufficient`. Use `:require_same_quantiles` to
+  make runs with different methods `incompatible`.
   """
 
   alias K6Ex.{Compare, Error, Run, Summary}
+  alias K6Ex.Statistics.Accuracy
 
   @options [
     :baseline,
@@ -32,7 +38,8 @@ defmodule K6Ex.Report do
     :min_samples,
     :max_error_points,
     :require_same_workload,
-    :require_same_endpoints
+    :require_same_endpoints,
+    :require_same_quantiles
   ]
 
   @doc """
@@ -70,7 +77,12 @@ defmodule K6Ex.Report do
           {:baseline, value} ->
             is_nil(value) or is_struct(value, Run)
 
-          {key, value} when key in [:require_same_workload, :require_same_endpoints] ->
+          {key, value}
+          when key in [
+                 :require_same_workload,
+                 :require_same_endpoints,
+                 :require_same_quantiles
+               ] ->
             is_boolean(value)
 
           {:min_samples, value} ->
@@ -94,20 +106,32 @@ defmodule K6Ex.Report do
     do: %{"comparison" => nil, "gate" => %{"status" => "informational", "reasons" => []}}
 
   defp compare(run, summary, baseline, base, options) do
-    differences = Compare.run_differences(baseline.manifest, run.manifest)
+    methods = {base["quantiles"]["http"], summary["quantiles"]["http"]}
+
+    method =
+      Accuracy.difference(
+        elem(methods, 0),
+        elem(methods, 1),
+        options[:require_same_quantiles] == true
+      )
+
+    differences =
+      Compare.run_differences(baseline.manifest, run.manifest) ++ List.wrap(method)
+
     base_endpoints = Map.new(base["endpoints"], &{&1["name"], &1})
     names = MapSet.new(summary["endpoints"], & &1["name"])
 
     endpoints =
       for endpoint <- summary["endpoints"], previous = base_endpoints[endpoint["name"]] do
-        change(endpoint["name"], previous, endpoint)
+        change(endpoint["name"], previous, endpoint, methods)
       end
 
     overall =
       change(
         "All requests",
         %{"count" => base["requests"]["count"], "latency_ms" => base["latency_ms"]},
-        %{"count" => summary["requests"]["count"], "latency_ms" => summary["latency_ms"]}
+        %{"count" => summary["requests"]["count"], "latency_ms" => summary["latency_ms"]},
+        methods
       )
 
     error_rates = {base["requests"]["failed_rate"], summary["requests"]["failed_rate"]}
@@ -148,7 +172,7 @@ defmodule K6Ex.Report do
 
   defp queries(_, _), do: []
 
-  defp change(name, base, next) do
+  defp change(name, base, next, methods) do
     {first, last} = {base["latency_ms"]["p95"], next["latency_ms"]["p95"]}
     delta = if first && last, do: last - first
 
@@ -161,7 +185,26 @@ defmodule K6Ex.Report do
       "delta_ms" => delta,
       "percent" => if(delta && first > 0, do: delta / first * 100)
     }
+    |> Map.merge(ranges(first, last, methods))
   end
+
+  # Only approximate quantiles have ranges.
+  defp ranges(first, last, {left, right}) when is_number(first) and is_number(last) do
+    case {Accuracy.error(left), Accuracy.error(right)} do
+      errors when errors == {0, 0} or elem(errors, 0) == nil or elem(errors, 1) == nil ->
+        %{}
+
+      {a, b} ->
+        {delta, percent} = Accuracy.changes(first, a, last, b)
+
+        %{
+          "delta_range_ms" => Tuple.to_list(delta),
+          "percent_range" => percent && Tuple.to_list(percent)
+        }
+    end
+  end
+
+  defp ranges(_, _, _), do: %{}
 
   defp points({first, last}) when is_number(first) and is_number(last), do: (last - first) * 100
   defp points(_), do: nil
@@ -188,8 +231,15 @@ defmodule K6Ex.Report do
     slower =
       for item <- comparable,
           enough?.(item) and is_number(item["percent"]),
-          item["percent"] > max_percent and item["delta_ms"] > min_delta,
+          slower?(item, 0, max_percent, min_delta),
           do: "p95 of #{item["name"]} grew by #{Summary.number(item["percent"])}%"
+
+    uncertain =
+      for item <- comparable,
+          enough?.(item) and is_number(item["percent"]),
+          slower?(item, 1, max_percent, min_delta) and
+            not slower?(item, 0, max_percent, min_delta),
+          do: "p95 of #{item["name"]} is too close to the limit for approximate quantiles"
 
     points = comparison["error_rate"]["points"]
 
@@ -246,6 +296,9 @@ defmodule K6Ex.Report do
         Enum.any?([overall | comparison["endpoints"]], &(enough?.(&1) and is_nil(&1["percent"]))) ->
           ["p95 unavailable or zero baseline"]
 
+        uncertain != [] ->
+          uncertain
+
         true ->
           []
       end
@@ -260,6 +313,13 @@ defmodule K6Ex.Report do
       "min_samples" => min_samples,
       "max_error_points" => max_points
     }
+  end
+
+  # Index 0 is the smallest change that the quantiles allow, and 1 the largest.
+  defp slower?(item, index, max_percent, min_delta) do
+    percent = Enum.at(item["percent_range"] || [item["percent"], item["percent"]], index)
+    delta = Enum.at(item["delta_range_ms"] || [item["delta_ms"], item["delta_ms"]], index)
+    percent > max_percent and delta > min_delta
   end
 
   @doc "Renders a report as GitHub flavored Markdown."
@@ -287,6 +347,7 @@ defmodule K6Ex.Report do
         Summary.ms(latency["p99"]),
         "#{summary["checks"]["failed"]} of #{summary["checks"]["failed"] + summary["checks"]["passed"]}"
       ]),
+      note(Summary.method_text("HTTP", summary["quantiles"]["http"])),
       list("Regression gate", report["gate"]["reasons"]),
       list(
         "Failed thresholds",
@@ -308,6 +369,9 @@ defmodule K6Ex.Report do
 
   defp gate_text(%{"status" => "informational"}), do: ""
   defp gate_text(%{"status" => status}), do: ", regression gate **#{status}**"
+
+  defp note(nil), do: []
+  defp note(text), do: ["", text <> "."]
 
   defp list(_, []), do: []
   defp list(title, items), do: ["", "**#{title}**", "" | Enum.map(items, &("- " <> cell(&1)))]

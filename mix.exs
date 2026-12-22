@@ -78,7 +78,8 @@ defmodule K6Ex.MixProject do
       # A real Phoenix application for the login and LiveView tests.
       {:phoenix, "~> 1.8", only: :test},
       {:phoenix_live_view, "~> 1.1", only: :test},
-      {:bandit, "~> 1.6", only: :test}
+      {:bandit, "~> 1.6", only: :test},
+      {:stream_data, "~> 1.4", only: :test}
     ] ++ vortex_dep()
   end
 

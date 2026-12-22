@@ -10,9 +10,23 @@ defmodule K6Ex.Compare do
   The load profile comes from the `:vus` and `:duration` run options when given,
   otherwise from the builder. k6ex cannot read the profile inside an existing
   JavaScript file, so a policy on those runs needs both options.
+
+  ## Approximate quantiles
+
+  `:quantile_mode`, `:relative_accuracy` and `:max_exact_samples` work as in
+  `K6Ex.Statistics`, with `:exact` as the default. When a side is approximate, the policy
+  considers every change that the accuracy allows, given as `"regression_range_percent"`:
+
+    * it fails when even the smallest of them is over the limit
+    * it passes when even the largest is within it
+    * otherwise it is `insufficient`
+
+  Runs measured with different methods are listed as a `quantile_method` difference. Pass
+  `require_same_quantiles: true` to make the policy `incompatible` then.
   """
 
   alias K6Ex.{Error, Run, Statistics}
+  alias K6Ex.Statistics.Accuracy
 
   @keys [
     :metric,
@@ -22,6 +36,9 @@ defmodule K6Ex.Compare do
     :baseline_anchor_ns,
     :candidate_anchor_ns,
     :max_exact_samples,
+    :quantile_mode,
+    :relative_accuracy,
+    :require_same_quantiles,
     :policy
   ]
 
@@ -34,7 +51,12 @@ defmodule K6Ex.Compare do
          {:ok, base} <- Statistics.calculate(baseline, opts[:metric], base_opts),
          {:ok, next} <- Statistics.calculate(candidate, opts[:metric], next_opts),
          {:ok, statistic} <- statistic(opts[:statistic], base["type"]) do
-      differences = differences(baseline, candidate, base, next, opts)
+      methods =
+        if statistic in ~w(p50 p95 p99),
+          do: {base["quantiles"], next["quantiles"]},
+          else: {%{"method" => "exact"}, %{"method" => "exact"}}
+
+      differences = differences(baseline, candidate, base, next, methods, opts)
 
       compatible =
         base["type"] == next["type"] and base["unit"] == next["unit"] and
@@ -62,7 +84,8 @@ defmodule K6Ex.Compare do
            |> Map.put("engine_verdict", candidate.manifest["threshold_verdict"]),
          "changes" => changes,
          "differences" => differences,
-         "policy" => gate(opts[:policy], changes["relative_percent"], counts, differences)
+         "policy" =>
+           gate(opts[:policy], changes, regression_range(changes, methods), counts, differences)
        }}
     end
   rescue
@@ -86,6 +109,9 @@ defmodule K6Ex.Compare do
       is_nil(opts[:window]) and
           (opts[:baseline_anchor_ns] != nil or opts[:candidate_anchor_ns] != nil) ->
         invalid("Anchors require an elapsed window")
+
+      not is_boolean(Keyword.get(opts, :require_same_quantiles, false)) ->
+        invalid("Expected a boolean for :require_same_quantiles")
 
       not valid_policy?(opts[:policy]) ->
         invalid("Policy requires :max_regression_percent, :direction and :min_samples")
@@ -112,7 +138,8 @@ defmodule K6Ex.Compare do
   defp valid_policy?(_), do: false
 
   defp stats_options(run, anchor, opts) do
-    stats_opts = Keyword.take(opts, [:tags, :max_exact_samples])
+    stats_opts =
+      Keyword.take(opts, [:tags, :max_exact_samples, :quantile_mode, :relative_accuracy])
 
     stats_opts =
       case opts[:statistic] do
@@ -204,8 +231,9 @@ defmodule K6Ex.Compare do
     |> Enum.reject(&is_nil/1)
   end
 
-  defp differences(baseline, candidate, base, next, opts) do
+  defp differences(baseline, candidate, base, next, {left, right}, opts) do
     [
+      Accuracy.difference(left, right, opts[:require_same_quantiles] == true),
       dimension("metric_type", base["type"], next["type"], true),
       if(base["unit"] != next["unit"],
         do: mismatch("metric_unit", base["unit"], next["unit"], "different", true)
@@ -257,35 +285,58 @@ defmodule K6Ex.Compare do
     }
   end
 
-  defp gate(nil, _relative, _counts, _differences), do: %{"status" => "informational"}
+  # All changes in percent that the accuracy of both sides allows.
+  defp regression_range(%{"relative_percent" => nil}, _), do: nil
 
-  defp gate(policy, relative, {first, last}, differences) do
-    regression =
-      if is_number(relative), do: if(policy.direction == :lower, do: relative, else: -relative)
+  defp regression_range(changes, {left, right}) do
+    case {Accuracy.error(left), Accuracy.error(right)} do
+      {first, last} when is_nil(first) or is_nil(last) ->
+        nil
+
+      {0, 0} ->
+        {changes["relative_percent"], changes["relative_percent"]}
+
+      {first, last} ->
+        {_, percent} = Accuracy.changes(changes["baseline"], first, changes["candidate"], last)
+        percent
+    end
+  end
+
+  defp gate(nil, _changes, _range, _counts, _differences), do: %{"status" => "informational"}
+
+  defp gate(policy, changes, range, {first, last}, differences) do
+    regression = directed(changes["relative_percent"], policy.direction)
+    enough? = min(first, last) >= policy.min_samples
+
+    {least, most} =
+      case {range, policy.direction} do
+        {nil, _} -> {nil, nil}
+        {{low, high}, :lower} -> {low, high}
+        {{low, high}, :higher} -> {-high, -low}
+      end
+
+    max = policy.max_regression_percent
 
     {status, _} =
       K6Ex.Verdict.gate(
         Enum.filter(differences, & &1["blocks_policy"]),
-        if(
-          is_number(relative) and min(first, last) >= policy.min_samples and
-            regression > policy.max_regression_percent,
-          do: [:regression],
-          else: []
-        ),
-        if(is_nil(relative) or min(first, last) < policy.min_samples,
-          do: [:measurements],
-          else: []
-        )
+        if(is_number(least) and enough? and least > max, do: [:regression], else: []),
+        if(is_nil(most) or not enough? or most > max, do: [:measurements], else: [])
       )
 
     %{
       "status" => status,
       "direction" => Atom.to_string(policy.direction),
       "regression_percent" => regression,
+      "regression_range_percent" => if(least != most, do: [least, most]),
       "max_regression_percent" => policy.max_regression_percent,
       "min_samples" => policy.min_samples
     }
   end
+
+  defp directed(nil, _), do: nil
+  defp directed(relative, :lower), do: relative
+  defp directed(relative, :higher), do: -relative
 
   defp window_description(nil), do: nil
   defp window_description({first, last}), do: %{"from_ns" => first, "until_ns" => last}

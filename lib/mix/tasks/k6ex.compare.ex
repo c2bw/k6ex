@@ -12,6 +12,11 @@ defmodule Mix.Tasks.K6ex.Compare do
   and `--min-samples`. A policy requires compatible evidence and an explicit
   elapsed window (`--from-ns` and `--until-ns`). For imports, use
   `--baseline-anchor-ns` and `--candidate-anchor-ns` with that window.
+
+  Quantiles are exact, for at most `--max-exact-samples` samples (100,000). Pass
+  `--quantile-mode auto` for approximate quantiles beyond that, or `approximate` for both runs.
+  See `K6Ex.Compare` for what they mean for a policy, and for `--relative-accuracy` and
+  `--require-same-quantiles`.
   """
   use Mix.Task
 
@@ -33,6 +38,9 @@ defmodule Mix.Tasks.K6ex.Compare do
       direction: :string,
       min_samples: :integer,
       max_exact_samples: :integer,
+      quantile_mode: :string,
+      relative_accuracy: :float,
+      require_same_quantiles: :boolean,
       results_dir: :string,
       json: :boolean
     ]
@@ -59,8 +67,10 @@ defmodule Mix.Tasks.K6ex.Compare do
         :statistic,
         :baseline_anchor_ns,
         :candidate_anchor_ns,
-        :max_exact_samples
-      ])
+        :max_exact_samples,
+        :relative_accuracy,
+        :require_same_quantiles
+      ]) ++ quantile_mode(opts[:quantile_mode])
 
     if opts[:endpoint],
       do:
@@ -68,6 +78,12 @@ defmodule Mix.Tasks.K6ex.Compare do
           selected,
       else: [window: window(opts), policy: policy(opts)] ++ selected
   end
+
+  defp quantile_mode(nil), do: []
+  defp quantile_mode("exact"), do: [quantile_mode: :exact]
+  defp quantile_mode("approximate"), do: [quantile_mode: :approximate]
+  defp quantile_mode("auto"), do: [quantile_mode: :auto]
+  defp quantile_mode(_), do: Mix.raise("--quantile-mode is exact, approximate or auto")
 
   defp window(opts) do
     if Keyword.has_key?(opts, :from_ns) or Keyword.has_key?(opts, :until_ns),
@@ -110,6 +126,12 @@ defmodule Mix.Tasks.K6ex.Compare do
     Mix.shell().info(
       "Samples #{report["baseline"]["statistics"]["count"]} and #{report["candidate"]["statistics"]["count"]}"
     )
+
+    for side <- ["baseline", "candidate"],
+        %{"method" => "approximate"} = method <- [report[side]["quantiles"]] do
+      error = K6Ex.Summary.number(method["accuracy"]["relative_error"] * 100)
+      Mix.shell().info("The #{side} quantile is approximate, within #{error}%")
+    end
 
     Mix.shell().info("Policy #{report["policy"]["status"]}")
 
