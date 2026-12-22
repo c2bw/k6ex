@@ -134,7 +134,11 @@ defmodule K6Ex.Results do
   Raises `K6Ex.ReadError` while streaming when the file is damaged.
   """
   @spec samples(Run.t(), keyword()) :: Enumerable.t()
-  def samples(%Run{} = run, opts \\ []) do
+  def samples(%Run{} = run, opts \\ []), do: scan(run, opts, false)
+
+  @doc false
+  # With `ahead?`, JSON is decoded on several cores. That wastes work when few samples are taken.
+  def scan(run, opts, ahead?) do
     case Query.new(opts) do
       {:ok, query} ->
         Stream.flat_map([run], fn current ->
@@ -145,7 +149,8 @@ defmodule K6Ex.Results do
               else
                 JSONStorage.samples(
                   path,
-                  current.manifest |> Map.get("decoder", %{}) |> decoder_opts()
+                  [ahead: ahead?] ++
+                    (current.manifest |> Map.get("decoder", %{}) |> decoder_opts())
                 )
                 |> Stream.filter(&Query.matches?(query, &1))
                 |> project(query.fields)
@@ -170,7 +175,7 @@ defmodule K6Ex.Results do
         when acc: term(), step: {:cont, acc} | {:halt, acc}
   def reduce_samples(%Run{} = run, opts, initial, reducer) when is_function(reducer, 2) do
     with {:ok, query} <- Query.new(opts) do
-      {:ok, Enum.reduce_while(samples(run, query), initial, reducer)}
+      {:ok, run |> scan(query, true) |> Enum.reduce_while(initial, reducer)}
     end
   rescue
     error in ReadError -> {:error, error}

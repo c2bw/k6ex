@@ -146,4 +146,5 @@ after reopening it and validating the schema and count.
 | scenario, name, method, status, group, expected_response | nullable UTF-8 | Original string values only |
 | metadata_json | nullable UTF-8 | Additional record and data keys, null for no extras |
 
-See [storage measurements](storage-benchmark.md) for reproducible comparisons.
+See [storage measurements](storage-benchmark.md) for reproducible comparisons, and
+[native execution](vortex-execution.md) for what queries use from Vortex and what they lack.

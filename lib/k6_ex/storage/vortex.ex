@@ -48,7 +48,7 @@ defmodule K6Ex.Storage.Vortex do
 
   @impl true
   def append({writer, path, count}, batch) do
-    with {:ok, array} <- Array.from_rows(Enum.map(batch, &encode/1), schema: @schema),
+    with {:ok, array} <- Array.from_columns(encode(batch), schema: @schema),
          :ok <- Writer.append(writer, array) do
       {:ok, {writer, path, count + length(batch)}}
     end
@@ -89,23 +89,34 @@ defmodule K6Ex.Storage.Vortex do
     end
   end
 
+  # Column by column, because a map for every row takes longer to build than to store.
+  #
   # k6 normally emits doubles, but the JSON reader also accepts exact integers
   # beyond 2^53. Keep their representation as well as a numeric scan column.
-  defp encode(s) do
-    tags = s.tags || %{}
-    promoted = Map.new(@tags, fn key -> {key, if(is_binary(tags[key]), do: tags[key])} end)
-    extras = Map.reject(tags, fn {key, v} -> key in @tags and is_binary(v) end)
+  defp encode(batch) do
+    [
+      {"seq", Enum.map(batch, & &1.seq)},
+      {"timestamp_ns", Enum.map(batch, & &1.timestamp_ns)},
+      {"metric", Enum.map(batch, & &1.metric)},
+      {"value", Enum.map(batch, &(&1.value * 1.0))},
+      {"integer_value",
+       Enum.map(batch, &if(is_integer(&1.value), do: Integer.to_string(&1.value)))},
+      {"tags_present", Enum.map(batch, & &1.tags_present?)},
+      {"extra_tags_json", Enum.map(batch, &if(&1.tags, do: extra_tags(&1.tags)))},
+      {"metadata_json", Enum.map(batch, &if(&1.metadata != %{}, do: JSON.encode!(&1.metadata)))}
+    ] ++ Enum.map(@tags, fn key -> {key, Enum.map(batch, &promoted(&1.tags, key))} end)
+  end
 
-    Map.merge(promoted, %{
-      "seq" => s.seq,
-      "timestamp_ns" => s.timestamp_ns,
-      "metric" => s.metric,
-      "value" => s.value * 1.0,
-      "integer_value" => if(is_integer(s.value), do: Integer.to_string(s.value)),
-      "tags_present" => s.tags_present?,
-      "extra_tags_json" => if(s.tags, do: JSON.encode!(extras)),
-      "metadata_json" => if(s.metadata != %{}, do: JSON.encode!(s.metadata))
-    })
+  defp promoted(tags, key) do
+    case tags do
+      %{^key => value} when is_binary(value) -> value
+      _ -> nil
+    end
+  end
+
+  defp extra_tags(tags) do
+    extra = for {key, value} <- tags, key not in @tags or not is_binary(value), do: {key, value}
+    if extra == [], do: "{}", else: JSON.encode!(Map.new(extra))
   end
 
   defp columns(:tags), do: ["extra_tags_json" | @tags]

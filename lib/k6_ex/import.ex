@@ -49,13 +49,20 @@ defmodule K6Ex.Import do
     end
   end
 
-  @doc "Streams samples lazily. Enumeration may raise `K6Ex.ReadError`."
+  @doc """
+  Streams samples lazily. Enumeration may raise `K6Ex.ReadError`.
+
+  `ahead: true` decodes on several cores, for readers that want most of the file.
+  """
   @spec samples(Path.t(), keyword()) :: Enumerable.t()
   def samples(path, opts \\ []) do
+    {ahead?, opts} = Keyword.pop(opts, :ahead, false)
     config = config!(opts)
 
     path
-    |> points(config)
+    |> lines(config)
+    |> then(&if(ahead?, do: decode_ahead(&1), else: &1))
+    |> points(path, config)
     |> Stream.map(fn {sample, _line, _bytes} -> sample end)
   end
 
@@ -65,7 +72,8 @@ defmodule K6Ex.Import do
     config = config!(opts)
 
     path
-    |> points(config)
+    |> lines(config)
+    |> points(path, config)
     |> Stream.chunk_while(
       empty_batch(),
       fn point, batch ->
@@ -233,9 +241,8 @@ defmodule K6Ex.Import do
 
   defp decode_event(event), do: event
 
-  defp points(path, config) do
-    path
-    |> lines(config)
+  defp points(events, path, config) do
+    events
     |> Stream.transform(initial_state(), fn event, state ->
       case consume(event, state, path, config) do
         {:point, point, state} -> {[point], state}

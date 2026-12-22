@@ -141,7 +141,7 @@ defmodule K6Ex.Analytics.Execution do
     ]
 
     plan.run
-    |> Results.samples(opts)
+    |> Results.scan(opts, plan.max_lateness == nil)
     |> Stream.map(fn sample ->
       time = sample[:timestamp_ns]
 
