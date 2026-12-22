@@ -49,7 +49,7 @@ dsl = [
 ]
 
 [
-  inputs: ["{mix,.formatter}.exs", "{lib,test,examples,scripts}/**/*.{ex,exs}"],
+  inputs: ["{mix,.formatter}.exs", "{lib,test,bench,examples,scripts}/**/*.{ex,exs}"],
   locals_without_parens: dsl,
   export: [locals_without_parens: dsl]
 ]

@@ -81,3 +81,4 @@ jobs:
       - run: mix run scripts/check-api.exs
       - run: scripts/consumer-smoke.sh
       - run: MIX_ENV=prod mix run scripts/benchmark.exs 10000
+      - run: mix k6ex.bench --suite smoke
