@@ -15,14 +15,18 @@ defmodule K6Ex.Verdict do
           checks["passed"] > 0 -> "passed"
           true -> "unavailable"
         end,
-      "status" =>
-        cond do
-          summary["engine_status"] in ["unknown", "preparing", "running"] -> "inconclusive"
-          not successful?(summary) -> "failed"
-          summary["data_state"] not in ["complete", "summary_only"] -> "inconclusive"
-          true -> "passed"
-        end
+      "status" => status(summary)
     }
+  end
+
+  @doc "Works for summaries and manifests."
+  def status(m) do
+    cond do
+      m["engine_status"] in ["unknown", "preparing", "running"] -> "inconclusive"
+      not successful?(m) -> "failed"
+      m["data_state"] not in ["complete", "summary_only"] -> "inconclusive"
+      true -> "passed"
+    end
   end
 
   def successful?(m),

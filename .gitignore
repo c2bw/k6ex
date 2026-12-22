@@ -6,4 +6,8 @@
 /erl_crash.dump
 /*.ez
 /tmp/
+/examples/dashboard/_build/
+/examples/dashboard/deps/
+/examples/dashboard/tmp/
+/examples/dashboard/.k6ex/
 /benchmarks/results/

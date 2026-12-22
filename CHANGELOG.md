@@ -14,6 +14,7 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
   `K6Ex.Results.publish/2`, open them with `K6Ex.Results.open/2`, and delete local copies with
   `K6Ex.Results.forget/1`. Vortex samples are read by range. This needs the optional package `req`.
 - List local and published runs with `K6Ex.Results.list/2`.
+- A read-only dashboard for saved runs in `examples/dashboard`, built with Phoenix LiveView on the public API.
 - Livebook notebooks for historical runs, comparisons, regressions, Phoenix and Ecto, and large
   datasets, in the repository.
 - Filter samples by value with `:value` in `K6Ex.Results.samples/2`.

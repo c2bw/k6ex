@@ -1,0 +1,11 @@
+*
+!mix.exs
+!README.md
+!CHANGELOG.md
+!LICENSE
+!NOTICE
+!.formatter.exs
+!lib
+!examples/dashboard
+examples/dashboard/_build
+examples/dashboard/deps

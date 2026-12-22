@@ -177,7 +177,8 @@ defmodule K6Ex.Results do
 
   Each entry has `"location"`, which `open/2` accepts, `"id"`, and `"problem"`: `nil`, or why the run cannot be
   opened, such as `"incomplete_publication"` for an upload that stopped halfway. Runs without a
-  problem also have `"label"`, `"created_at"`, `"duration_ms"`, `"engine_status"`, `"threshold_verdict"`,
+  problem also have `"verdict"` (`"passed"`, `"failed"`, or `"inconclusive"` without an engine result or
+  complete samples), `"label"`, `"created_at"`, `"duration_ms"`, `"engine_status"`, `"threshold_verdict"`,
   `"data_state"`, `"sample_count"`, `"storage"`, `"target_alias"`, `"source_revision"` and
   `"requests_per_second"`.
   """
@@ -222,6 +223,7 @@ defmodule K6Ex.Results do
       "location" => location,
       "id" => id,
       "problem" => nil,
+      "verdict" => K6Ex.Verdict.status(manifest),
       "storage" => manifest["storage"]["id"]
     })
   end
