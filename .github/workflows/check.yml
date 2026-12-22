@@ -82,3 +82,18 @@ jobs:
       - run: scripts/consumer-smoke.sh
       - run: MIX_ENV=prod mix run scripts/benchmark.exs 10000
       - run: mix k6ex.bench --suite smoke
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.2"
+          otp-version: "29.0"
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: "2.4.0"
+      - run: elixir scripts/run-notebooks.exs
+      - run: mix deps.get && mix test --warnings-as-errors
+        working-directory: examples/dashboard

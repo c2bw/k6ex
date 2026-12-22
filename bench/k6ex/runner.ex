@@ -1,5 +1,6 @@
 defmodule K6Ex.Bench.Runner do
   @moduledoc false
+  @compile {:no_warn_undefined, Vortex}
   alias K6Ex.Bench.{Cases, Dataset, Report, Worker}
 
   @formats ~w(raw json vortex)

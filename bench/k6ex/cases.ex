@@ -1,5 +1,6 @@
 defmodule K6Ex.Bench.Cases do
   @moduledoc false
+  @compile {:no_warn_undefined, Vortex}
   # What is measured. Each case returns a small result that must be equal for all formats.
 
   alias K6Ex.{Analytics, Import, Query, Results, Run, Statistics}

@@ -3,7 +3,7 @@ defmodule K6Ex.Storage.Vortex do
   @behaviour K6Ex.Storage
   alias K6Ex.{Query, ReadError, Sample}
   alias Vortex.{Array, Cursor, Expr, Scan, Writer}
-  @compile {:no_warn_undefined, [Vortex, Array, Cursor, Expr, Scan, Writer]}
+  @compile {:no_warn_undefined, [Vortex, Vortex.Storage, Array, Cursor, Expr, Scan, Writer]}
 
   @tags ~w(scenario name method status group expected_response)
   @nullable {:nullable, :utf8}
