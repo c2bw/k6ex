@@ -26,6 +26,8 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 
 ### Changed
 
+- The optional Vortex storage requires Vortex 0.1.3 or newer. If your project uses it,
+  run `mix deps.update vortex`. Saved runs stay readable.
 - Summaries and reports of more than 1,000,000 requests, or socket events, have approximate
   quantiles where they had none. `"quantiles"` in the summary names the method, and
   `"http_exact"` and `"socket_exact"` are still `false`. A regression gate on such runs is
@@ -36,7 +38,7 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 - Saved runs of all earlier versions stay readable, and new runs have the same format. Published
   runs have an additional `"publication"` in their manifest.
 - `K6Ex.Run` has a new field `remote`, which is `nil` for local runs.
-- The optional packages are unchanged for existing features. Only object storage needs `req`.
+- Existing features need no new packages. Only object storage needs `req`.
 
 ## 0.1.1
 

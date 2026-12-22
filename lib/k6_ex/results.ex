@@ -512,7 +512,7 @@ defmodule K6Ex.Results do
         {:error,
          error(
            :storage_failure,
-           "Vortex storage requires the optional :vortex dependency (~> 0.1.2) and its native library"
+           "Vortex storage requires the optional :vortex dependency (~> 0.1.3) and its native library"
          )}
   end
 
