@@ -19,6 +19,8 @@
   },
   "oneOf": [
     {"properties": {"kind": {"const": "statistics"}}, "required": ["metric", "type", "statistics", "groups"]},
+    {"properties": {"kind": {"const": "analysis"}}, "required": ["metric", "group_by", "aggregates", "rows", "total_rows", "quantiles", "execution"]},
+    {"properties": {"kind": {"const": "series_comparison"}}, "required": ["metric", "aggregate", "align", "window_ns", "runs", "rows", "differences"]},
     {"properties": {"kind": {"const": "workload"}}, "required": ["name", "profile", "thresholds", "environment", "steps", "setup"]},
     {"properties": {"kind": {"const": "run"}}, "required": ["id", "data_state", "engine_status", "artifacts"]},
     {"properties": {"kind": {"const": "summary"}}, "required": ["requests", "latency_ms", "checks", "endpoints", "limits"]},

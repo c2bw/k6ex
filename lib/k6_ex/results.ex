@@ -127,6 +127,8 @@ defmodule K6Ex.Results do
     * `:tags` - only samples with all of these tags, as a string-keyed map
     * `:from_ns` and `:until_ns` - only this time range in UTC epoch nanoseconds,
       without its end
+    * `:value` - only values that meet all of these conditions, such as `[>: 500]` or
+      `[>=: 100, <: 200]`
     * `:fields` - return maps with only these keys of `K6Ex.Sample`
 
   Raises `K6Ex.ReadError` while streaming when the file is damaged.

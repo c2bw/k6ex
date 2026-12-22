@@ -958,7 +958,8 @@ defmodule K6Ex.Validator do
     end
   end
 
-  defp duration_ns(duration) when is_binary(duration) do
+  @doc false
+  def duration_ns(duration) when is_binary(duration) do
     parts = Regex.scan(@duration_part, duration)
     matches = Enum.map(parts, &hd/1)
 
@@ -974,7 +975,7 @@ defmodule K6Ex.Validator do
     end
   end
 
-  defp duration_ns(_), do: nil
+  def duration_ns(_), do: nil
 
   defp text?(value), do: is_binary(value) and String.valid?(value)
   defp nonempty_text?(value), do: text?(value) and String.trim(value) != ""

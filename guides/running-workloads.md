@@ -179,8 +179,9 @@ unless a checks threshold governs them.
 HTTP failure rates require equal numbers of duration and failure observations
 per endpoint. Inspect `failure_samples`, `failures` and `count`. Equal counts
 cannot prove that each pair describes the same request. Unknown rates are null.
-HTTP durations and socket durations each have a separate million-value budget.
-Exceeding either suppresses quantiles for that family. The summary's `limits`
+HTTP durations and socket durations each have a separate million-value budget for exact
+quantiles. Beyond it the quantiles of that family are [approximate](results.md#large-runs), within 1%.
+The summary's `quantiles` object names the method, and its `limits`
 object reports exactness and groups folded into `(other)` after 200 names.
 
 For an enforced report, use a complete successful baseline and candidate,

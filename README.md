@@ -204,7 +204,18 @@ mix k6ex.report latest --baseline main --max-regression-percent 30
 K6Ex.run("test/load/checkout.js", vus: 100, duration: "30s")
 ```
 
-**Look at every sample later.** See the [results guide](guides/results.md).
+**Look at every sample later**, over time and by endpoint. See the
+[analytics guide](guides/analytics.md) and the [results guide](guides/results.md).
+
+```elixir
+{:ok, slow} =
+  run
+  |> K6Ex.Analytics.metric("http_req_duration")
+  |> K6Ex.Analytics.group_by("name")
+  |> K6Ex.Analytics.window("5s")
+  |> K6Ex.Analytics.aggregate([:count, :p95])
+  |> K6Ex.Analytics.collect()
+```
 
 To see it all at once, run
 [a Phoenix application with a slow page](https://github.com/c2bw/k6ex/blob/main/examples/phoenix.exs)

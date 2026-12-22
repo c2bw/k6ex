@@ -140,19 +140,159 @@ defmodule K6Ex.Storage.Vortex do
     batches(path, q, count) |> Stream.flat_map(& &1)
   end
 
+  @doc "Tags with a column of their own, for string values."
+  def promoted_tags, do: @tags
+
+  @doc """
+  Splits the conditions of a query into those that the native scan applies exactly, and the
+  rest, which need decoded samples.
+  """
+  def pushdown(q) do
+    {tags, other_tags} = Enum.split_with(q.tags, fn {k, v} -> k in @tags and is_binary(v) end)
+    {values, other_values} = Enum.split_with(q.value, fn {_, n} -> exact?(n) end)
+
+    {%{q | tags: Map.new(tags), value: values},
+     %Query{tags: Map.new(other_tags), value: other_values}}
+  end
+
+  # The value column holds doubles. Rounding an integer sample cannot move it across a
+  # bound of this size.
+  defp exact?(n), do: abs(n) < 9_007_199_254_740_992
+
+  @doc "Whether no sample can match, which also covers bounds beyond the column type."
+  def empty?(q) do
+    (q.from_ns != nil and q.from_ns > @max) or (q.until_ns != nil and q.until_ns <= @min) or
+      (q.metric != nil and not String.valid?(q.metric))
+  end
+
+  @doc """
+  Computes aggregates in the native engine. `spec` has `:base`, `:window`, `:tags`, `:metric?`
+  and `:aggregates`, whose items are `:count`, `:nonzero`, `{function, nil}`,
+  `{:quantile, fraction}` or `{:between, low, high}`. Returns rows as lists: the window, the
+  keys, then the aggregates.
+  """
+  def aggregate(path, q, spec, limits, timeout) do
+    with_plan(path, q, fn plan ->
+      window = if spec.window, do: [{"window", window(spec)}], else: []
+      keys = window ++ if(spec.metric?, do: ["metric"], else: []) ++ spec.tags
+
+      aggregates =
+        spec.aggregates |> Enum.with_index() |> Enum.map(fn {a, i} -> {"a#{i}", native(a)} end)
+
+      names = Enum.map(aggregates, &elem(&1, 0))
+
+      if keys == [] do
+        with {:ok, row} <-
+               Vortex.aggregate(plan, aggregates,
+                 max_bytes: limits.max_bytes,
+                 timeout: timeout
+               ),
+             do: {:ok, [Enum.map(names, &row[&1])]}
+      else
+        opts = [max_rows: limits.max_rows, max_bytes: limits.max_bytes, timeout: timeout]
+
+        with {:ok, table} <- Vortex.group_by(plan, keys, aggregates, opts),
+             {:ok, columns} <- Array.to_columns(table, max_bytes: 1_073_741_824) do
+          order = Enum.map(keys, &if(is_tuple(&1), do: elem(&1, 0), else: &1)) ++ names
+          {:ok, Enum.zip_with(Enum.map(order, &columns[&1]), & &1)}
+        end
+      end
+    end)
+  end
+
+  @doc "Counts matching samples natively."
+  def count(path, q, timeout), do: with_plan(path, q, &Vortex.count(&1, timeout: timeout))
+
+  @doc """
+  Counts samples without a string for a promoted tag that have another value for it, such as a
+  number or null. The column alone cannot tell them from samples without the tag.
+  """
+  def hidden_tags(path, q, tag, timeout) do
+    with_plan(path, q, fn plan ->
+      text = JSON.encode!(tag) <> ":"
+
+      plan
+      |> Vortex.filter(Expr.is_null(Expr.col(tag)))
+      |> Vortex.filter(Expr.contains(Expr.col("extra_tags_json"), text))
+      |> Vortex.count(timeout: timeout)
+    end)
+  end
+
+  @doc "Streams batches of the given columns as `{length, %{column => list}}`."
+  def columns(path, q, names) do
+    Stream.resource(
+      fn -> open_scan(path, q, nil, &Vortex.select(&1, names)) end,
+      fn {_, cursor} = state ->
+        case Cursor.next(cursor) do
+          :eof ->
+            {:halt, Tuple.insert_at(state, 2, :done)}
+
+          {:error, reason} ->
+            fail(path, reason)
+
+          {:ok, array} ->
+            {[{Array.length(array), unwrap(Array.to_columns(array), path)}], state}
+        end
+      end,
+      fn state -> close(state, path) end
+    )
+  end
+
+  defp with_plan(path, q, fun) do
+    file = unwrap(Vortex.open(path), path)
+
+    try do
+      unwrap(check(file, nil), path)
+      fun.(filtered(file, q))
+    after
+      unwrap(Vortex.close(file), path)
+    end
+  end
+
+  defp window(%{base: base, window: size}) do
+    Expr.divide(
+      Expr.subtract(Expr.col("timestamp_ns"), Expr.lit(base, :i64)),
+      Expr.lit(size, :i64)
+    )
+  end
+
+  defp native(:count), do: :count
+  defp native(:nonzero), do: {:count, where: compare(:!=, 0)}
+  defp native({:quantile, fraction}), do: {:quantile, "value", fraction}
+
+  defp native({:between, low, high}) do
+    conditions =
+      if(low, do: [compare(:>=, low)], else: []) ++ if(high, do: [compare(:<, high)], else: [])
+
+    {:count, where: Expr.all_of(conditions)}
+  end
+
+  defp native({function, nil}), do: {function, "value"}
+
+  defp compare(operator, n) do
+    function = %{==: :eq, !=: :neq, <: :lt, <=: :lte, >: :gt, >=: :gte}[operator]
+    apply(Expr, function, [Expr.col("value"), Expr.lit(n * 1.0, :f64)])
+  end
+
   defp batches(path, q, count) do
-    # Out-of-domain bounds cannot be passed to an i64 literal.
-    if (q.from_ns && q.from_ns > @max) || (q.until_ns && q.until_ns <= @min) ||
-         (q.metric && !String.valid?(q.metric)) do
+    if empty?(q) do
       []
     else
-      {push, residual} = Enum.split_with(q.tags, fn {k, v} -> k in @tags and is_binary(v) end)
+      {push, filter} = pushdown(q)
       fields = q.fields || @all
-      selected = if residual == [], do: fields, else: Enum.uniq([:tags | fields])
-      filter = %Query{tags: Map.new(residual)}
+
+      # What the remaining conditions need is read, and removed again.
+      selected =
+        Enum.uniq(
+          if(filter.tags == %{}, do: [], else: [:tags]) ++
+            if(filter.value == [], do: [], else: [:value]) ++ fields
+        )
 
       Stream.resource(
-        fn -> open_scan(path, q, count, push, selected) end,
+        fn ->
+          columns = Enum.flat_map(selected, &columns/1)
+          open_scan(path, push, count, &Vortex.select(&1, columns))
+        end,
         fn {file, cursor} = state ->
           case Cursor.next(cursor) do
             :eof ->
@@ -185,36 +325,35 @@ defmodule K6Ex.Storage.Vortex do
     _ -> fail(path, :invalid_vortex_row)
   end
 
-  defp open_scan(path, q, count, push, fields) do
+  defp open_scan(path, q, count, select) do
     file = unwrap(Vortex.open(path), path)
 
     try do
       unwrap(check(file, count), path)
-      plan = Vortex.scan(file)
-
-      plan =
-        if q.metric, do: Vortex.filter(plan, Expr.eq(Expr.col("metric"), q.metric)), else: plan
-
-      plan =
-        if q.from_ns && q.from_ns > @min,
-          do: Vortex.filter(plan, Expr.gte(Expr.col("timestamp_ns"), Expr.lit(q.from_ns, :i64))),
-          else: plan
-
-      plan =
-        if q.until_ns && q.until_ns <= @max,
-          do: Vortex.filter(plan, Expr.lt(Expr.col("timestamp_ns"), Expr.lit(q.until_ns, :i64))),
-          else: plan
-
-      plan =
-        Enum.reduce(push, plan, fn {k, v}, p -> Vortex.filter(p, Expr.eq(Expr.col(k), v)) end)
-
-      plan = Vortex.select(plan, Enum.flat_map(fields, &columns/1))
-      {file, unwrap(Scan.cursor(plan), path)}
+      {file, unwrap(file |> filtered(q) |> select.() |> Scan.cursor(), path)}
     rescue
       error ->
         Vortex.close(file)
         fail(path, error)
     end
+  end
+
+  # Out-of-domain bounds cannot be passed to an i64 literal, see `empty?/1`.
+  defp filtered(file, q) do
+    conditions =
+      if(q.metric, do: [Expr.eq(Expr.col("metric"), q.metric)], else: []) ++
+        if(q.from_ns && q.from_ns > @min,
+          do: [Expr.gte(Expr.col("timestamp_ns"), Expr.lit(q.from_ns, :i64))],
+          else: []
+        ) ++
+        if(q.until_ns && q.until_ns <= @max,
+          do: [Expr.lt(Expr.col("timestamp_ns"), Expr.lit(q.until_ns, :i64))],
+          else: []
+        ) ++
+        Enum.map(q.tags, fn {key, value} -> Expr.eq(Expr.col(key), value) end) ++
+        Enum.map(q.value, fn {operator, n} -> compare(operator, n) end)
+
+    Enum.reduce(conditions, Vortex.scan(file), &Vortex.filter(&2, &1))
   end
 
   defp close({file, cursor}, path) do
