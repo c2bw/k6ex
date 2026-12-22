@@ -1,0 +1,137 @@
+# Analyzing historical runs
+
+```elixir
+Mix.install([
+  {:k6ex, path: Path.join(__DIR__, "..")},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Code.require_file("support/chart.exs", __DIR__)
+Code.require_file("support/demo.exs", __DIR__)
+```
+
+## The question
+
+A run ended some time ago. When was the application slow, for which requests, and did anything fail? None of this
+needs k6 or the application, only the directory of the run.
+
+The data is simulated by [`support/demo.exs`](support/demo.exs) with a fixed seed, so you see the numbers
+that the text describes. Replace it with a run of your own:
+`{:ok, run} = K6Ex.Results.open("path/to/run")`.
+
+```elixir
+alias K6Ex.Analytics
+
+run = Demo.run(requests: 40_000)
+{:ok, metrics} = K6Ex.Results.metrics(run)
+Map.keys(metrics)
+```
+
+A helper for this notebook. It returns one flat map for each window.
+
+```elixir
+over_time = fn metric, aggregates ->
+  {:ok, result} =
+    run
+    |> Analytics.metric(metric)
+    |> Analytics.window("10s")
+    |> Analytics.aggregate(aggregates)
+    |> Analytics.collect()
+
+  Analytics.table(result)
+end
+```
+
+## Load
+
+```elixir
+"vus" |> over_time.(:max) |> Chart.line(y: "max", unit: "users", title: "Virtual users")
+```
+
+```elixir
+"http_reqs"
+|> over_time.(:per_second)
+|> Chart.line(y: "per_second", unit: "requests/s", title: "Requests per second")
+```
+
+The load rises for three minutes, holds for five and falls for two. Compare latency only between
+parts with the same load.
+
+## Latency
+
+```elixir
+"http_req_duration"
+|> over_time.([:p50, :p95, :p99])
+|> Chart.long(["p50", "p95", "p99"])
+|> Chart.line(y: "value", by: "series", unit: "ms", title: "Response time")
+```
+
+The distance between the lines matters as much as their height. Here p99 rises far more than p50,
+so a few requests carry most of the extra waiting.
+
+```elixir
+{:ok, %{"rows" => [%{"values" => %{"buckets" => buckets}}]}} =
+  run
+  |> Analytics.metric("http_req_duration")
+  |> Analytics.histogram(boundaries: [5, 10, 20, 40, 80, 160, 320, 640])
+
+Chart.histogram(buckets, unit: "ms", title: "Distribution of response times")
+```
+
+The buckets double in width, so read this as a count for each range and not as a density.
+
+## Endpoints
+
+```elixir
+{:ok, endpoints} =
+  run
+  |> Analytics.metric("http_req_duration")
+  |> Analytics.group_by(["name", "method"])
+  |> Analytics.aggregate([:count, :samples_per_second, :p50, :p95])
+  |> Analytics.collect()
+
+endpoints = Analytics.table(endpoints)
+Kino.DataTable.new(endpoints, name: "Endpoints")
+```
+
+```elixir
+Chart.ranking(endpoints, y: "p95", unit: "ms", title: "Slowest endpoints, p95")
+```
+
+```elixir
+Chart.ranking(endpoints,
+  y: "samples_per_second",
+  unit: "requests/s",
+  title: "Busiest endpoints"
+)
+```
+
+`checkout` is the slowest, but `search` has four times as many requests. To save the most time,
+multiply both: `count` times the mean.
+
+## Failures and dropped iterations
+
+```elixir
+"http_req_failed"
+|> over_time.(:failure_rate)
+|> Enum.map(&Map.update!(&1, "failure_rate", fn rate -> rate * 100 end))
+|> Chart.line(y: "failure_rate", unit: "% of requests", title: "Failed requests")
+```
+
+```elixir
+"dropped_iterations"
+|> over_time.(:sum)
+|> Chart.columns(y: "sum", unit: "iterations", title: "Dropped iterations")
+```
+
+k6 drops an iteration when no user is free to start it. The load was then lower than planned, and the
+latency above is better than users would have seen.
+
+## Limitations
+
+- Windows without samples are missing from the rows. A line chart draws straight through such a gap. Use
+  `window("10s", fill: true)` to see it.
+- p99 of a window with 100 samples depends on one or two of them. Use longer windows for higher percentiles.
+- Runs with more than 100,000 samples of a metric use approximate percentiles, within 1%.
+  `result["quantiles"]` tells which method was used.

@@ -10,6 +10,8 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 - Query saved runs with `K6Ex.Analytics`: aggregates for each metric type, groups, time windows,
   histograms, streaming, comparison of runs over time, and `explain/1`. With Vortex storage
   most queries run in its native engine.
+- Livebook notebooks for historical runs, comparisons, regressions, Phoenix and Ecto, and large
+  datasets, in the repository.
 - Filter samples by value with `:value` in `K6Ex.Results.samples/2`.
 - Calculate quantiles of runs of any size with `quantile_mode: :auto` or `:approximate` in
   `K6Ex.Statistics` and `K6Ex.Compare`, and with `--quantile-mode` in `mix k6ex.compare`.

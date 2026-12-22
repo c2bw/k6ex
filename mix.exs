@@ -45,7 +45,6 @@ defmodule K6Ex.MixProject do
         "guides/results.md",
         "guides/analytics.md",
         "docs/github-actions.md",
-        "guides/explore.livemd",
         "CHANGELOG.md",
         "LICENSE"
       ],

@@ -137,7 +137,8 @@ defmodule K6Ex.Bench.Dataset do
 
   defp chunk(index, chunks, config) do
     wanted = min(@chunk, config.samples - index * @chunk)
-    random = :rand.seed_s(:exsss, {config.seed, index, 7_919})
+    # Small numbers in a seed tuple only swap the chunks of one seed with those of the next.
+    random = :rand.seed_s(:exsss, :erlang.phash2({config.seed, index}, 4_294_967_296))
     span = config.duration_s * 1.0e9 / chunks
 
     {_, points} =

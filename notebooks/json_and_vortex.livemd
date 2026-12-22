@@ -1,0 +1,135 @@
+# Comparing JSON and Vortex storage
+
+```elixir
+Mix.install([
+  {:k6ex, path: Path.join(__DIR__, "..")},
+  {:vortex, "~> 0.1.2"},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Code.require_file("support/chart.exs", __DIR__)
+Code.require_file("support/demo.exs", __DIR__)
+```
+
+## The question
+
+k6ex stores samples as compressed JSON by default, and as Vortex with an optional package. Which one suits your runs?
+This compares size, import time and query time for the same samples.
+
+The data is simulated by [`support/demo.exs`](support/demo.exs) with a fixed seed, so you see the numbers
+that the text describes. Replace it with a run of your own:
+`{:ok, run} = K6Ex.Results.open("path/to/run")`.
+
+```elixir
+alias K6Ex.Analytics
+
+path = Path.join(System.tmp_dir!(), "k6ex-storage-demo.ndjson")
+Demo.write!(path, requests: 100_000)
+raw = File.stat!(path).size
+results_dir = Path.join(Demo.root(), "runs")
+
+runs =
+  for storage <- [:json, :vortex] do
+    {microseconds, {:ok, run}} =
+      :timer.tc(fn -> K6Ex.Results.import(path, storage: storage, results_dir: results_dir) end)
+
+    {to_string(storage), run, microseconds / 1.0e6}
+  end
+
+File.rm!(path)
+```
+
+## Size and import
+
+```elixir
+sizes =
+  for {name, run, seconds} <- runs do
+    bytes = File.stat!(Path.join(run.path, run.manifest["artifacts"]["samples"])).size
+
+    %{
+      "storage" => name,
+      "MB" => Float.round(bytes / 1.0e6, 2),
+      "times smaller than raw" => Float.round(raw / bytes, 1),
+      "import, s" => Float.round(seconds, 2)
+    }
+  end
+
+Kino.DataTable.new(sizes, name: "#{Float.round(raw / 1.0e6, 1)} MB of raw k6 output")
+```
+
+```elixir
+Chart.ranking(sizes, label: "storage", y: "MB", unit: "MB", title: "Size of the samples")
+```
+
+## Queries
+
+The same queries on both. Each runs three times and the median counts.
+
+```elixir
+duration = fn run -> Analytics.metric(run, "http_req_duration") end
+
+queries = [
+  {"mean", &(&1 |> duration.() |> Analytics.aggregate(:mean))},
+  {"p95", &(&1 |> duration.() |> Analytics.aggregate(:p95))},
+  {"by endpoint",
+   &(&1 |> duration.() |> Analytics.group_by("name") |> Analytics.aggregate([:count, :p95]))},
+  {"by 10 s", &(&1 |> duration.() |> Analytics.window("10s") |> Analytics.aggregate(:p95))}
+]
+
+timings =
+  for {query, build} <- queries, {storage, run, _} <- runs do
+    [_, median, _] =
+      Enum.sort(
+        for _ <- 1..3 do
+          {microseconds, {:ok, _}} = :timer.tc(fn -> Analytics.collect(build.(run)) end)
+          microseconds / 1000
+        end
+      )
+
+    %{"query" => query, "storage" => storage, "ms" => median}
+  end
+
+Chart.grouped(timings,
+  label: "query",
+  by: "storage",
+  y: "ms",
+  scale: :log,
+  unit: "ms, logarithmic",
+  title: "Time for one query"
+)
+```
+
+JSON has to read, decompress and decode the whole file for every query. Vortex reads the needed columns and skips
+the parts that a filter excludes.
+
+## Same answers
+
+```elixir
+answers =
+  for {_, run, _} <- runs do
+    {:ok, result} =
+      run
+      |> duration.()
+      |> Analytics.group_by("name")
+      |> Analytics.aggregate([:count, :min, :max, :p95])
+      |> Analytics.collect()
+
+    result["rows"]
+  end
+
+[same, same] = answers
+"identical"
+```
+
+## Which one
+
+- **JSON** needs no native code, and any tool can read it. It is a good choice for short runs, for
+  archives, and where you mostly read the summary.
+- **Vortex** suits runs with many samples, repeated questions and runs in object storage.
+
+## Limitations
+
+- These are times of your machine, with few repetitions and files that are already cached. The repository has a larger
+  comparison in `docs/storage-benchmark.md` and the task `mix k6ex.bench`.
+- The simulated samples have few distinct tags. Unique URLs or IDs in tags make both formats larger.

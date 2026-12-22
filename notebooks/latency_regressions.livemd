@@ -1,0 +1,130 @@
+# Investigating latency regressions
+
+```elixir
+Mix.install([
+  {:k6ex, path: Path.join(__DIR__, "..")},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Code.require_file("support/chart.exs", __DIR__)
+Code.require_file("support/demo.exs", __DIR__)
+```
+
+## The question
+
+An alert says that p95 got worse during a load test. When did it start, which requests are affected, and are they
+all slower or only some?
+
+The data is simulated by [`support/demo.exs`](support/demo.exs) with a fixed seed, so you see the numbers
+that the text describes. Replace it with a run of your own:
+`{:ok, run} = K6Ex.Results.open("path/to/run")`.
+
+In this simulation something happens to one endpoint after five minutes.
+
+```elixir
+alias K6Ex.Analytics
+
+run = Demo.run(requests: 60_000, slower: %{"product" => 4.0}, slower_after: 5)
+duration = Analytics.metric(run, "http_req_duration")
+```
+
+## When
+
+```elixir
+{:ok, result} =
+  duration |> Analytics.window("10s") |> Analytics.aggregate([:p50, :p95]) |> Analytics.collect()
+
+result
+|> Analytics.table()
+|> Chart.long(["p50", "p95"])
+|> Chart.line(y: "value", by: "series", unit: "ms", title: "All requests")
+```
+
+There is a step at 300 seconds, while the load stays the same from 180 to 480. The median moves more
+clearly than p95. So this is no rare outlier, but a large part of the requests.
+
+Compare one minute before with one minute after, at the same load.
+
+```elixir
+start = result["origin_ns"]
+second = 1_000_000_000
+
+periods = [
+  {"before", start + 230 * second, start + 290 * second},
+  {"after", start + 310 * second, start + 370 * second}
+]
+```
+
+## Which
+
+```elixir
+rows =
+  for {period, from, until} <- periods do
+    {:ok, result} =
+      duration
+      |> Analytics.between(from, until)
+      |> Analytics.group_by("name")
+      |> Analytics.aggregate([:count, :p50, :p95])
+      |> Analytics.collect()
+
+    for row <- Analytics.table(result), do: Map.put(row, "period", period)
+  end
+  |> List.flatten()
+
+Chart.grouped(rows, label: "name", by: "period", y: "p95", unit: "ms", title: "p95 by endpoint")
+```
+
+Only `product` changed. The others show that the machine and the network were fine.
+
+## How
+
+```elixir
+[before, later] =
+  for {_, from, until} <- periods do
+    {:ok, %{"rows" => [%{"values" => %{"buckets" => buckets}}]}} =
+      duration
+      |> Analytics.where(name: "product")
+      |> Analytics.between(from, until)
+      |> Analytics.histogram(boundaries: [10, 20, 40, 80, 160, 320])
+
+    buckets
+  end
+
+Chart.histogram(before, unit: "ms", title: "product, before")
+```
+
+```elixir
+Chart.histogram(later, unit: "ms", title: "product, after")
+```
+
+The whole distribution moved, and kept its shape. Every request does more work, such as an
+additional query. Two humps would mean that some requests take another path, such as a cache miss. A
+longer tail alone would point to waiting, for a lock or a connection.
+
+## Examples to look for in logs
+
+The slowest requests with their exact times. `where_value/3` selects them in storage, and `limit/2` or
+`Enum.take/2` keeps the result small.
+
+```elixir
+{_, from, until} = List.last(periods)
+
+run
+|> K6Ex.Results.samples(
+  metric: "http_req_duration",
+  tags: %{"name" => "product"},
+  from_ns: from,
+  until_ns: until,
+  value: [>: 400]
+)
+|> Stream.map(&%{time: DateTime.from_unix!(&1.timestamp_ns, :nanosecond), ms: &1.value})
+|> Enum.take(20)
+|> Kino.DataTable.new(name: "Slow requests")
+```
+
+## Limitations
+
+- k6 measures from outside. For the queries behind a slow route, see the notebook on Phoenix and Ecto.
+- The choice of periods decides the result. Keep away from the step itself and from ramps.
+- Percentiles of parts cannot be averaged into a percentile of the whole. Query the whole period instead.

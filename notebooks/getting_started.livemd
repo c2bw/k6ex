@@ -1,0 +1,117 @@
+# Getting started with k6ex
+
+```elixir
+Mix.install([
+  {:k6ex, path: Path.join(__DIR__, "..")},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"},
+  {:bandit, "~> 1.6"}
+])
+
+Code.require_file("support/chart.exs", __DIR__)
+```
+
+## The question
+
+How does an application behave while the number of users grows, and how much load can it take? This notebook
+runs k6 against a small server inside this notebook, and then looks at the recorded samples.
+
+k6 must be in `PATH`. Otherwise run `mix k6ex.install` in a project, or pass its location as `:k6_path`.
+
+## A target
+
+A small server that gets slower the more requests it handles at once.
+
+```elixir
+defmodule Target do
+  @behaviour Plug
+  def init(options), do: options
+
+  def call(conn, _) do
+    :counters.add(counter(), 1, 1)
+    Process.sleep(5 + 2 * :counters.get(counter(), 1))
+    :counters.sub(counter(), 1, 1)
+    Plug.Conn.send_resp(conn, 200, "hello")
+  end
+
+  defp counter, do: :persistent_term.get(__MODULE__)
+end
+
+:persistent_term.put(Target, :counters.new(1, []))
+```
+
+## Run
+
+```elixir
+test =
+  K6Ex.new("ramp")
+  |> K6Ex.ramp(stages: [[duration: "5s", target: 20], [duration: "5s", target: 0]])
+  |> K6Ex.threshold("http_req_duration", "p(95)<200")
+  |> K6Ex.get("/", name: "home")
+  |> K6Ex.check("available", status: 200)
+
+results = Path.join(System.tmp_dir!(), "k6ex-livebook")
+run = K6Ex.ExUnit.assert_load(test, server: Target, results_dir: results)
+
+{:ok, summary} = K6Ex.Summary.build(run)
+IO.puts(K6Ex.Summary.text(summary))
+```
+
+The summary gives one number for the whole run. It hides that the load changed all the time.
+
+## Users and latency over time
+
+Every measurement is kept, so you can ask questions after the run. A query returns one row for each
+half second, however many requests there were.
+
+```elixir
+alias K6Ex.Analytics
+
+over_time = fn metric, aggregates ->
+  {:ok, result} =
+    run
+    |> Analytics.metric(metric)
+    |> Analytics.window("500ms")
+    |> Analytics.aggregate(aggregates)
+    |> Analytics.collect()
+
+  Analytics.table(result)
+end
+
+"vus" |> over_time.(:max) |> Chart.line(y: "max", unit: "users", title: "Virtual users")
+```
+
+```elixir
+"http_req_duration"
+|> over_time.([:p50, :p95])
+|> Chart.long(["p50", "p95"])
+|> Chart.line(y: "value", by: "series", unit: "ms", title: "Response time")
+```
+
+```elixir
+"http_reqs"
+|> over_time.(:per_second)
+|> Chart.line(y: "per_second", unit: "requests/s", title: "Throughput")
+```
+
+Latency follows the number of users. Throughput grows ever more slowly, because each request
+takes longer. That is the sign of a shared resource, here the counter in `Target`.
+
+## Find the limit
+
+```elixir
+goal = K6Ex.new("limit") |> K6Ex.threshold("http_req_duration", "p(95)<50") |> K6Ex.get("/")
+
+{:ok, limit} =
+  K6Ex.ExUnit.with_server(Target, fn url ->
+    K6Ex.Limit.find(goal, base_url: url, results_dir: results, start_rate: 50, step_duration: "3s")
+  end)
+
+IO.puts(K6Ex.Limit.text(limit))
+```
+
+## Limitations
+
+- k6 and the server share this computer, so the numbers say little about production.
+- Ten seconds are enough for a demonstration, not for a decision.
+- The first and the last window can be partial, which makes their throughput look low.

@@ -219,7 +219,7 @@ K6Ex.run("test/load/checkout.js", vus: 100, duration: "30s")
 
 To see it all at once, run
 [a Phoenix application with a slow page](https://github.com/c2bw/k6ex/blob/main/examples/phoenix.exs)
-or open the [Livebook](guides/explore.livemd).
+or open the [Livebook notebooks](https://github.com/c2bw/k6ex/tree/main/notebooks).
 
 ## Optional Vortex storage
 

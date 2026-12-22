@@ -1,0 +1,136 @@
+# Comparing two application versions
+
+```elixir
+Mix.install([
+  {:k6ex, path: Path.join(__DIR__, "..")},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Code.require_file("support/chart.exs", __DIR__)
+Code.require_file("support/demo.exs", __DIR__)
+```
+
+## The question
+
+Version B is about to replace version A. Is it slower, and where? Both had the same load.
+
+The data is simulated by [`support/demo.exs`](support/demo.exs) with a fixed seed, so you see the numbers
+that the text describes. Replace it with a run of your own:
+`{:ok, run} = K6Ex.Results.open("path/to/run")`.
+
+In this simulation, version B makes `checkout` 60% slower and `search` 20% faster.
+
+```elixir
+alias K6Ex.Analytics
+
+a = Demo.run(requests: 40_000, seed: 1)
+b = Demo.run(requests: 40_000, seed: 2, slower: %{"checkout" => 1.6, "search" => 0.8})
+versions = [{"version A", a}, {"version B", b}]
+```
+
+## The whole run
+
+```elixir
+for {version, run} <- versions do
+  {:ok, %{"rows" => [row]}} =
+    run
+    |> Analytics.metric("http_req_duration")
+    |> Analytics.aggregate([:count, :mean, :p50, :p95])
+    |> Analytics.collect()
+
+  Map.put(row["values"], "version", version)
+end
+|> Kino.DataTable.new(name: "All requests")
+```
+
+The median is even a little lower. A single number for all endpoints mixes one that got slower with one
+that got faster, and only 6% of the requests are checkouts.
+
+## Over time
+
+`compare/2` lines both runs up at their start.
+
+```elixir
+{:ok, comparison} =
+  Analytics.compare([a, b],
+    metric: "http_req_duration",
+    where: [name: "checkout"],
+    window: "20s",
+    aggregate: :p95
+  )
+
+rows =
+  for row <- comparison["rows"],
+      {{version, _}, cell} <- Enum.zip(versions, row["runs"]),
+      cell["state"] == "observed" do
+    %{"elapsed_s" => row["elapsed_s"], "version" => version, "p95" => cell["value"]}
+  end
+
+Chart.line(rows, y: "p95", by: "version", unit: "ms", title: "checkout, p95")
+```
+
+B is slower during the whole run, and the difference grows with the load. A difference in a few
+windows only would point to a deployment, a garbage collection or another program on the machine.
+
+## By endpoint
+
+```elixir
+by_endpoint =
+  for {version, run} <- versions do
+    {:ok, result} =
+      run
+      |> Analytics.metric("http_req_duration")
+      |> Analytics.group_by("name")
+      |> Analytics.aggregate([:count, :p95])
+      |> Analytics.collect()
+
+    for row <- Analytics.table(result), do: Map.put(row, "version", version)
+  end
+  |> List.flatten()
+
+Chart.grouped(by_endpoint,
+  label: "name",
+  by: "version",
+  y: "p95",
+  unit: "ms",
+  title: "p95 by endpoint"
+)
+```
+
+```elixir
+changes =
+  by_endpoint
+  |> Enum.group_by(& &1["name"])
+  |> Enum.map(fn {name, [before, later]} ->
+    %{
+      "name" => name,
+      "requests" => later["count"],
+      "A, ms" => Float.round(before["p95"], 1),
+      "B, ms" => Float.round(later["p95"], 1),
+      "change, %" => Float.round((later["p95"] / before["p95"] - 1) * 100, 1)
+    }
+  end)
+  |> Enum.sort_by(& &1["change, %"], :desc)
+
+Kino.DataTable.new(changes, name: "Change of p95")
+```
+
+`checkout` and `search` stand out. The other endpoints did not change, and still differ by a percent or so. That is the
+noise of this measurement, and smaller changes than that mean nothing here.
+
+## Were the runs comparable?
+
+```elixir
+comparison["differences"]
+```
+
+`"missing"` means that neither run knows. Imported runs do not record their load profile, target or version of k6, so
+you have to know that these were the same. Runs that k6ex started record them, and only list what really differs.
+
+## Limitations
+
+- Two runs show a difference and not its cause. Repeat both versions, alternating, before a decision.
+- This notebook looks, it does not judge. To pass or fail a build use `K6Ex.Report` with a baseline, which
+  also refuses to judge runs with too few samples or different load.
+- `"state"` is `"empty"` or `"outside"` where a run has no value. Never replace that by zero.

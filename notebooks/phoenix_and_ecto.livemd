@@ -1,0 +1,214 @@
+# Analyzing Phoenix and Ecto performance
+
+```elixir
+Mix.install([
+  {:k6ex, path: Path.join(__DIR__, "..")},
+  {:kino, "~> 0.14"},
+  {:kino_vega_lite, "~> 0.1"},
+  {:phoenix, "~> 1.8"},
+  {:bandit, "~> 1.6"},
+  {:ecto_sqlite3, "~> 0.17"}
+])
+
+Code.require_file("support/chart.exs", __DIR__)
+```
+
+## The question
+
+A page got slower after a change. Is it the application, and is it the database? When k6ex tests an application
+in the same VM, it also records what the application did, from the `:telemetry` events of Phoenix and Ecto.
+
+k6 must be in `PATH`. The database is a temporary SQLite file.
+
+## An application
+
+It lists 40 products. After a careless change it loads each price with a query of its own.
+
+```elixir
+Logger.configure(level: :warning)
+
+database = Path.join(System.tmp_dir!(), "k6ex_example_#{System.os_time()}.db")
+Application.put_env(:example, Example.Repo, database: database, pool_size: 1)
+
+Application.put_env(:example, Example.Endpoint,
+  adapter: Bandit.PhoenixAdapter,
+  secret_key_base: String.duplicate("example-", 8),
+  server: false
+)
+
+defmodule Example.Repo do
+  use Ecto.Repo, otp_app: :example, adapter: Ecto.Adapters.SQLite3
+end
+
+defmodule Example.Price do
+  use Ecto.Schema
+
+  schema "prices" do
+    field(:cents, :integer)
+    belongs_to(:product, Example.Product)
+  end
+end
+
+defmodule Example.Product do
+  use Ecto.Schema
+
+  schema "products" do
+    field(:name, :string)
+    has_one(:price, Example.Price)
+  end
+end
+
+defmodule Example.Migration do
+  use Ecto.Migration
+
+  def change do
+    create(table(:products), do: add(:name, :string))
+
+    create table(:prices) do
+      add(:cents, :integer)
+      add(:product_id, references(:products))
+    end
+
+    create(index(:prices, [:product_id]))
+  end
+end
+
+defmodule Example.Controller do
+  use Phoenix.Controller, formats: []
+  alias Example.{Product, Repo}
+
+  def index(conn, _) do
+    products = Product |> Repo.all() |> with_prices(Application.get_env(:example, :changed))
+    text(conn, Enum.map_join(products, "\n", &"#{&1.name} #{&1.price.cents}"))
+  end
+
+  # One query for all prices, and after a careless change one for each product.
+  defp with_prices(products, nil), do: Repo.preload(products, :price)
+  defp with_prices(products, true), do: Enum.map(products, &Repo.preload(&1, :price))
+end
+
+defmodule Example.Router do
+  use Phoenix.Router, helpers: false
+
+  get("/products", Example.Controller, :index)
+end
+
+defmodule Example.Endpoint do
+  use Phoenix.Endpoint, otp_app: :example
+  plug(Example.Router)
+end
+```
+
+```elixir
+{:ok, _} = Supervisor.start_link([Example.Repo, Example.Endpoint], strategy: :one_for_one)
+Ecto.Migrator.up(Example.Repo, 1, Example.Migration, log: false)
+
+for n <- 1..40 do
+  product = Example.Repo.insert!(struct(Example.Product, name: "Product #{n}"))
+  Example.Repo.insert!(struct(Example.Price, cents: n * 100, product_id: product.id))
+end
+```
+
+## Two runs
+
+```elixir
+defmodule Example.Load do
+  use K6Ex.DSL, name: "products"
+
+  options do
+    vus 5
+    duration "3s"
+    threshold "checks", "rate==1"
+  end
+
+  scenario do
+    get "/products", name: "products"
+    check "lists products", status: 200, body_contains: "Product 40"
+    sleep {0.01, 0.05}
+  end
+end
+```
+
+```elixir
+options = [
+  server: Example.Endpoint,
+  target_alias: "example",
+  results_dir: Path.join(System.tmp_dir!(), "k6ex-livebook")
+]
+
+before = K6Ex.ExUnit.assert_load(Example.Load, options)
+
+Application.put_env(:example, :changed, true)
+changed = K6Ex.ExUnit.assert_load(Example.Load, options)
+versions = [{"before", before}, {"changed", changed}]
+```
+
+## From outside
+
+```elixir
+alias K6Ex.Analytics
+
+{:ok, comparison} =
+  Analytics.compare([before, changed],
+    metric: "http_req_duration",
+    window: "250ms",
+    aggregate: :p95
+  )
+
+rows =
+  for row <- comparison["rows"],
+      {{version, _}, cell} <- Enum.zip(versions, row["runs"]),
+      cell["state"] == "observed" do
+    %{"elapsed_s" => row["elapsed_s"], "version" => version, "p95" => cell["value"]}
+  end
+
+Chart.line(rows, y: "p95", by: "version", unit: "ms", title: "GET /products, p95")
+```
+
+## From inside
+
+```elixir
+routes =
+  for {version, run} <- versions do
+    {:ok, summary} = K6Ex.Summary.build(run)
+
+    for route <- summary["application"]["operations"] do
+      %{
+        "version" => version,
+        "route" => route["name"],
+        "calls" => route["count"],
+        "queries per call" => route["queries_per_call"],
+        "in queries, ms" => route["query_ms_per_call"],
+        "waiting for a connection, ms" => route["queue_ms_per_call"],
+        "mean, ms" => route["mean_ms"]
+      }
+    end
+  end
+  |> List.flatten()
+
+Kino.DataTable.new(routes, name: "Routes")
+```
+
+```elixir
+Chart.ranking(routes,
+  label: "version",
+  y: "queries per call",
+  unit: "queries per request",
+  title: "Database queries for one page"
+)
+```
+
+From 2 queries to 41 for one page. The number of queries is the better alarm than their time. It does not depend on the machine,
+and on a small local database each query is fast. In production every one also crosses the network.
+
+```elixir
+{:ok, report} = K6Ex.Report.build(changed, baseline: before, max_regression_percent: 30)
+Kino.Markdown.new(K6Ex.Report.markdown(report))
+```
+
+## Limitations
+
+- This works only when the application runs in the VM that starts k6, as in tests and in this notebook.
+- Everything the VM does during the run is counted. Queries outside of requests are listed as other work.
+- The recording keeps totals and percentiles for the run. It has no time series of queries.
+- SQL text and parameters are never recorded, only the names of tables.
