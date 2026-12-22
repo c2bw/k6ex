@@ -3,7 +3,7 @@
 k6ex follows [Semantic Versioning](https://semver.org). See the
 [stability policy](README.md#stability) for the public API guarantees.
 
-## Unreleased
+## 0.2.0
 
 ### Added
 

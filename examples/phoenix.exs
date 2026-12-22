@@ -6,7 +6,7 @@
 # temporary SQLite file.
 
 Mix.install([
-  {:k6ex, "~> 0.1.1"},
+  {:k6ex, "~> 0.2.0"},
   {:phoenix, "~> 1.8"},
   {:bandit, "~> 1.6"},
   {:ecto_sqlite3, "~> 0.17"}
