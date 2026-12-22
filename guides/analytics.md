@@ -183,3 +183,40 @@ Vortex storage consider `quantile_mode: :exact` with a high `:max_exact_samples`
 about 8 bytes of native memory for each sample.
 
 See [large runs](results.md#large-runs) for how approximate quantiles work.
+
+## How each function works
+
+| Function | Reads | Memory | Quantiles |
+| --- | --- | --- | --- |
+| Query builders | Nothing | A small struct | |
+| `Analytics.explain/1` | Manifest and metric definitions | Small | Names the plan, measures nothing |
+| `Analytics.collect/1`, `histogram/2`, `compare/2` | All matching samples, before returning | Bounded by the options above | Exact, then approximate beyond the limit |
+| `Analytics.stream/1` | As `collect/1`, at the first row | As `collect/1` | As `collect/1` |
+| `Analytics.stream/2` with `:max_lateness` | While you take rows | Open windows | Exact or approximate for each window, named in the row |
+| `Results.samples/2` | While you take samples | One batch, up to 16,384 samples for Vortex | |
+| `Statistics.trend/2` | All matching samples | Bounded by its options | Exact by default, an error beyond the limit |
+| `Summary.build/1` | Prepared totals | Small | Exact up to 1,000,000 requests |
+| `Results.list/2` | Manifests | One entry for each run | |
+
+With the strategy `native`, Vortex holds the values for exact quantiles outside the memory of the BEAM. It uses at most 256 MB and
+64 bytes for each of `:max_exact_samples`, and otherwise the query fails with `:analysis_limit`.
+
+## Problems
+
+| Message | What to do |
+| --- | --- |
+| `has no meaning for a gauge` | The aggregate does not fit the metric type. The message lists those that do |
+| `More than 1000 groups` | A tag has many values, often a URL. Give requests a `name`, filter, raise `:max_groups` or use `overflow: :other` |
+| `More than 100000 rows` | Use longer windows or fewer groups |
+| `A sample arrived 3.2s after newer ones` | Raise `:max_lateness` above that, or stream without it |
+| `The run has no metric` | See `K6Ex.Results.metrics/1`. k6 records a metric only when it is used |
+| `The native strategy cannot run this query` | Remove `strategy:`. `explain/1` gives the reason |
+| A query is slow | See `"strategy"` and `"reason"` in `explain/1`. For JSON, consider [Vortex](results.md#choosing-storage) |
+
+## Limits
+
+- One query reads one metric, except for `:count` by `:metric`. Derived metrics, such as a ratio of two, take two queries.
+- The mean of a gauge weighs every sample the same, however long the value lasted.
+- Percentiles cannot be combined afterwards. Query the longer window or the whole group instead.
+- Tags are compared as recorded. There are no patterns, ranges or lists of values.
+- Values are floats in results. Integers beyond 2^53 stay exact only in `K6Ex.Results.samples/2`.

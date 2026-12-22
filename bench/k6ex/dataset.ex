@@ -70,6 +70,14 @@ defmodule K6Ex.Bench.Dataset do
   def epoch, do: @epoch
   def profiles, do: Map.keys(@profiles)
 
+  @doc "The option value with this name. Does not depend on which atoms already exist."
+  def choice!(key, name) do
+    allowed = Map.fetch!(@choices, key)
+
+    Enum.find(allowed, &(Atom.to_string(&1) == name)) ||
+      raise ArgumentError, "#{key} must be one of #{Enum.join(allowed, ", ")}"
+  end
+
   @doc "Checks options and fills in the defaults of the profile."
   def config(opts) do
     opts = Map.new(opts)

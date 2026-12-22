@@ -3,7 +3,7 @@ defmodule Mix.Tasks.K6ex.Bench do
   @moduledoc false
   use Mix.Task
 
-  alias K6Ex.Bench.{Report, Runner}
+  alias K6Ex.Bench.{Dataset, Report, Runner}
 
   @switches [
     samples: :integer,
@@ -71,7 +71,7 @@ defmodule Mix.Tasks.K6ex.Bench do
 
   defp bench({samples, profile, defaults}, opts) do
     dataset =
-      [samples: samples, profile: choice(profile)] ++
+      [samples: samples, profile: choice(:profile, profile)] ++
         for {key, value} <- opts,
             key in ~w(seed endpoints scenarios vus cardinality failure_rate metadata)a,
             do: {key, value}
@@ -80,7 +80,7 @@ defmodule Mix.Tasks.K6ex.Bench do
 
     dataset =
       Enum.reduce(~w(latency timestamps order)a, dataset, fn key, acc ->
-        if opts[key], do: [{key, choice(opts[key])} | acc], else: acc
+        if opts[key], do: [{key, choice(key, opts[key])} | acc], else: acc
       end)
 
     if opts[:cache] not in [nil, "warm", "cold"], do: Mix.raise("--cache is warm or cold")
@@ -115,9 +115,9 @@ defmodule Mix.Tasks.K6ex.Bench do
     if failed != [], do: Mix.raise("Failed cases: #{Enum.join(Enum.uniq(failed), ", ")}")
   end
 
-  defp choice(name) do
-    String.to_existing_atom(name)
+  defp choice(key, name) do
+    Dataset.choice!(key, name)
   rescue
-    ArgumentError -> Mix.raise("Unknown choice #{name}")
+    error in ArgumentError -> Mix.raise("--#{Exception.message(error)}")
   end
 end

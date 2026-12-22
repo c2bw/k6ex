@@ -33,6 +33,35 @@ lazy exceptions and JSON compatibility. Update `docs/output-v1.schema.json`
 and `test/contracts_test.exs` together. Version the contract for incompatible
 changes. Opaque structs and internal cache formats may change independently.
 
+## Examples
+
+The notebooks and the dashboard use the library from this checkout.
+
+```sh
+elixir scripts/run-notebooks.exs          # every cell, needs k6
+cd examples/dashboard && mix test
+```
+
+`elixir scripts/run-notebooks.exs --specs DIR` also writes the charts as Vega-Lite JSON. Look at them after a change,
+because an empty chart is no error.
+
+## Object storage
+
+`test/remote_test.exs` uses a server in memory that can fail on purpose. To also check a real one, create a bucket and run
+
+```sh
+K6EX_S3_TEST=s3://BUCKET/PREFIX AWS_ENDPOINT_URL=... AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... \
+  mix test test/remote_test.exs --only live_s3
+```
+
+It leaves two small runs in the bucket. On 2026-12-22 this passed with SeaweedFS 4.59 in a local container.
+Amazon S3 and Cloudflare R2 were not tried.
+
+## Storage benchmarks
+
+`mix k6ex.bench` compares the storage formats and query strategies, see [its guide](../benchmarks/README.md). CI
+runs the smoke suite, whose times mean nothing.
+
 ## Analysis benchmarks
 
 ```sh
@@ -55,8 +84,9 @@ gave these observations. CI runs a small functional check without speed bounds.
 | 100,000 | 1.06 s | 106 MB | 1.16 s | 0.74 s | 0.16 s |
 | 1,000,001 | 6.27 s | 155 MB | 10.09 s | 7.16 s | 1.31 s |
 
-The larger input crosses the exact summary limit, so its summary skips sorting
-the retained durations. The filtered statistic stays below the limit.
+The larger input crosses the exact summary limit, so its summary uses approximate
+quantiles. These times are from before that, and from before JSON was decoded on several
+cores. The filtered statistic stays below the limit.
 
 ## Development environment
 

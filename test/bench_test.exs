@@ -2,7 +2,7 @@ defmodule K6Ex.BenchTest do
   use ExUnit.Case, async: true
 
   alias K6Ex.{Import, Results, Summary}
-  alias K6Ex.Bench.{Dataset, Report, Runner}
+  alias K6Ex.Bench.{Cases, Dataset, Report, Runner}
 
   @moduletag :tmp_dir
 
@@ -15,6 +15,32 @@ defmodule K6Ex.BenchTest do
       assert report.unresolved_metrics == []
       assert Dataset.write!(path, profile: profile, samples: 12_345, seed: 7) == first
       assert Dataset.write!(path, profile: profile, samples: 12_345, seed: 8) != first
+    end
+  end
+
+  test "option values are found by name" do
+    for profile <- Dataset.profiles() do
+      assert Dataset.choice!(:profile, Atom.to_string(profile)) == profile
+    end
+
+    assert Dataset.choice!(:latency, "pareto") == :pareto
+
+    assert_raise ArgumentError, ~r/profile must be one of/, fn ->
+      Dataset.choice!(:profile, "no such profile")
+    end
+  end
+
+  test "the custom tag case matches samples in every profile", %{tmp_dir: dir} do
+    for profile <- Dataset.profiles() do
+      path = Path.join(dir, "#{profile}.ndjson")
+      opts = [profile: profile, samples: 5_000]
+      Dataset.write!(path, opts)
+      {:ok, run} = Results.import(path, results_dir: Path.join(dir, "runs"))
+
+      assert [%{"values" => %{"count" => count}}] =
+               Cases.run("query_custom_tag", run, Dataset.config(opts))
+
+      assert count > 0
     end
   end
 

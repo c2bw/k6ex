@@ -75,6 +75,11 @@ defmodule K6Ex.Bench.Cases do
   defp custom_tag(:phoenix), do: %{"event" => "search"}
   defp custom_tag(_), do: %{"check" => "status is 200"}
 
+  # A metric that has this tag.
+  defp custom_metric(:metrics), do: "cart_value"
+  defp custom_metric(:phoenix), do: "liveview_event_duration"
+  defp custom_metric(_), do: "checks"
+
   @doc "Runs a case on a source: a path to NDJSON, or a run."
   def run("storage_only", source, _config), do: storage_only(source)
 
@@ -125,13 +130,12 @@ defmodule K6Ex.Bench.Cases do
   end
 
   def run("query_custom_tag", run, config) do
-    query(
-      run,
-      &(&1 |> Analytics.metric("checks") |> Analytics.where(custom_tag(config.profile))),
-      [
-        :count
-      ]
-    )
+    build =
+      &(&1
+        |> Analytics.metric(custom_metric(config.profile))
+        |> Analytics.where(custom_tag(config.profile)))
+
+    query(run, build, [:count])
   end
 
   def run("strategy_" <> strategy, run, _) do

@@ -31,6 +31,13 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
   `"http_exact"` and `"socket_exact"` are still `false`. A regression gate on such runs is
   `insufficient` only when the change is too close to the limit.
 
+### Compatibility
+
+- Saved runs of all earlier versions stay readable, and new runs have the same format. Published
+  runs have an additional `"publication"` in their manifest.
+- `K6Ex.Run` has a new field `remote`, which is `nil` for local runs.
+- The optional packages are unchanged for existing features. Only object storage needs `req`.
+
 ## 0.1.1
 
 ### Added

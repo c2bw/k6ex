@@ -1,61 +1,140 @@
 # Sample storage measurements
 
-For this workload, gzip JSON took less time to import and to return all samples.
-Vortex used less disk space and spent much less time on the two filtered
-queries. Choose based on how often you expect to read a subset of a run.
-These are local observations on synthetic data, not predictions for other workloads.
+Measured on 2026-12-22 with [`mix k6ex.bench`](../benchmarks/README.md) on synthetic runs. These are observations on one
+machine, and not predictions for other workloads.
 
-## Median of three trials
+**Use JSON**, the default, for runs that you summarize, compare and keep. It imports faster, needs no native library,
+and is quicker for the first samples. Reading every sample takes about as long as with Vortex.
 
-Times for full, metric and slice queries are milliseconds. Sizes are decimal MB.
-The last three columns are sampled peaks during conversion.
+**Use Vortex** when you query a run more than a few times, or a large run at all. Queries that took JSON seconds took milliseconds,
+because JSON reads the whole file for each one. Files were about a third smaller.
 
-| Points | Format | Stored MB | Prepare s | Points/s | Full ms | Metric ms | Slice ms | RSS MB | BEAM MB | Temp MB |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100,000 | Raw JSON | 23.43 | 0.57 | 176,376 | 851.9 | 893.0 | 973.2 | 376.9 | 96.5 | 0.0 |
-| 100,000 | Gzip JSON | 1.49 | 0.73 | 136,195 | 922.2 | 963.7 | 952.2 | 358.9 | 93.2 | 24.6 |
-| 100,000 | Vortex | 1.06 | 2.21 | 45,305 | 1,442.5 | 15.3 | 7.7 | 460.9 | 160.2 | 23.4 |
-| 1,000,000 | Raw JSON | 235.29 | 4.96 | 201,445 | 9,223.4 | 8,697.9 | 9,175.6 | 457.9 | 102.4 | 0.0 |
-| 1,000,000 | Gzip JSON | 14.85 | 8.41 | 118,945 | 9,488.1 | 9,220.0 | 11,435.2 | 431.5 | 107.3 | 249.9 |
-| 1,000,000 | Vortex | 14.08 | 27.11 | 36,881 | 16,504.8 | 151.2 | 22.2 | 605.3 | 227.4 | 246.4 |
+Vortex gains little when a query reads whole samples of every metric, such as a full export or a filter on only a tag without
+a column. It is slower for the first few samples.
 
-## Method
+## Size and import
 
-Linux x86-64 on an Intel Xeon Gold 5118, 24 schedulers, Elixir 1.20.2,
-OTP 29, Vortex 0.1.0 built in release mode. Commands ran in Mix's dev
-environment. The script scales up the k6 1.6.1 success fixture, permutes
-timestamps within a second and assigns eight repeated endpoint labels
-and unique product URLs. Both storage backends keep source order.
-No engine execution or fixture generation time is included.
+| Profile and samples | Raw | JSON (gzip) | Vortex | Import JSON | Import Vortex |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| http, 10,000,000 | 2284 MB | 136 MB | 86.55 MB | 93.4 s | 163.2 s |
+| http, 1,000,000 | 228 MB | 13.63 MB | 8.74 MB | 7.67 s | 16.0 s |
+| cardinality, 200,000 | 60.26 MB | 3.34 MB | 2.30 MB | 2.30 s | 6.20 s |
+| metrics, 200,000 | 41.84 MB | 2.65 MB | 1.80 MB | 1.48 s | 2.84 s |
+| phoenix, 200,000 | 43.80 MB | 2.95 MB | 2.19 MB | 1.76 s | 5.68 s |
 
-* Raw preparation validates the input in place. Stored preparation includes
-  copying input, validating, computing the summary, writing the run and
-  reopening it. Raw size is the input alone. Stored sizes include sidecars.
-  JSON uses gzip level 2. Vortex uses the binding's default compression.
-* Full scans reconstruct every sample. The metric query selects
-  `http_req_duration`. The slice adds tag `name=page-2` and the half-open
-  window from 250 to 750 ms into the second. The latter two queries consume
-  sequence and value only. Raw JSON decodes whole records.
-* Row counts, value sums and sequence sums agreed across all three formats
-  before timings were accepted. The metric matched 6,667 and 66,667 rows.
-  The slice matched 526 and 4,209 rows respectively.
-* Each trial ran raw, gzip and Vortex in that order. Files were just written,
-  with no cache flush or cold-cache control. Other builds and tests shared
-  this machine. RSS and BEAM are process-wide and include memory retained
-  between trials. Temp counts the output directory including staged input,
-  excluding the original. Sampling every 50 ms can miss brief peaks.
+Real URLs and tags repeat less than synthetic ones, so expect lower compression.
+
+## Reading samples
+
+`K6Ex.Results.samples/2` on 1,000,000 samples, profile `http`.
+
+| Read | Raw | JSON | Vortex |
+| --- | ---: | ---: | ---: |
+| Every sample as a map | 10.2 s | 10.4 s | 11.8 s |
+| Two fields of every sample | 9.37 s | 9.79 s | 1.87 s |
+| First 100 samples | 3.8 ms | 4.7 ms | 94 ms |
+| First sample of a metric, 21 times | 14.7 ms | 27 ms | 1.41 s |
+| One metric | 9.09 s | 9.17 s | 152 ms |
+| One endpoint | 9.30 s | 9.80 s | 81 ms |
+| 1% of the time | 8.96 s | 9.66 s | 27 ms |
+| Metric, endpoint and 10% of the time | 9.79 s | 10.00 s | 20 ms |
+| A tag without a column | 10.5 s | 11.0 s | 7.62 s |
+
+## Analytics
+
+`K6Ex.Analytics` on `http_req_duration`, which is 71,000 of 1,000,000 samples and 710,000 of 10,000,000. The last row
+counts the metric `checks`.
+
+| Query | JSON, 1M | Vortex, 1M | JSON, 10M | Vortex, 10M |
+| --- | ---: | ---: | ---: | ---: |
+| Count and mean | 6.63 s | 47 ms | 66.1 s | 74 ms |
+| Exact p95 | 6.24 s | 33 ms | 72.8 s | 61 ms |
+| Approximate p95 | 8.18 s | 215 ms | 64.5 s | 1.27 s |
+| p95 by endpoint | 6.07 s | 19.8 ms | 80.5 s | 123 ms |
+| p95 by 10 s window | 6.37 s | 19.4 ms | 83.6 s | 188 ms |
+| p95 by 30 s window and scenario | 8.60 s | 35 ms | - | - |
+| Histogram | 7.49 s | 24 ms | - | - |
+| Count for a tag without a column | 6.40 s | 517 ms | - | - |
+
+Vortex has no approximate quantiles, so they are calculated in Elixir. With Vortex storage the exact ones are faster.
+
+The other profiles with 200,000 samples, JSON / Vortex:
+
+| Query | cardinality | metrics | phoenix |
+| --- | ---: | ---: | ---: |
+| Every sample as a map | 2.28 s / 2.88 s | 2.78 s / 2.16 s | 2.53 s / 2.30 s |
+| 1% of the time | 2.19 s / 10.6 ms | 1.90 s / 13.8 ms | 2.64 s / 21 ms |
+| Exact p95 | 2.49 s / 7.5 ms | 1.20 s / 10.2 ms | 1.23 s / 8.9 ms |
+| p95 by 10 s window | 1.90 s / 11.0 ms | 1.20 s / 23 ms | 1.79 s / 38 ms |
+| Count for a tag without a column | 2.19 s / 111 ms | 1.41 s / 91 ms | 1.23 s / 70 ms |
+
+### Native execution
+
+One query with each strategy on Vortex: p95, sum and bounds by 30 s window and scenario.
+
+| Strategy | 1M | 10M |
+| --- | ---: | ---: |
+| `native` | 35 ms | 196 ms |
+| `columns` | 304 ms | 2.72 s |
+| `rows` | 927 ms | - |
+
+`-` was not measured. [Native execution](vortex-execution.md) explains the strategies.
+
+## Memory
+
+Peak resident memory of the process in MB, with about 90 MB (JSON) or 125 MB (Vortex) before the work starts.
+
+| Work | JSON, 1M | Vortex, 1M | JSON, 10M | Vortex, 10M |
+| --- | ---: | ---: | ---: | ---: |
+| Import | 267 | 454 | 395 | 799 |
+| Every sample as a map | 93 | 204 | - | - |
+| Exact p95 | 260 | 209 | 336 | 420 |
+| Approximate p95 | 250 | 223 | 192 | 387 |
+| p95 by endpoint | 258 | 246 | 285 | 447 |
+| p95 by 10 s window | 259 | 253 | 273 | 351 |
+
+Ten times the samples took at most 2.5 times the memory. Imports also need disk space for a private copy
+of the raw output, 2.4 GB for 10,000,000 samples.
+
+## Effect of parallel decoding and writing by column
+
+The code before and after commit `79aa9f3` imported the same 200,000 samples in turn, six times each. Reductions count the work of the BEAM and hardly
+depend on other load.
+
+| Import | Reductions before | Reductions now |
+| --- | ---: | ---: |
+| JSON | 100.8 million | 100.8 million |
+| Vortex | 132.4 million | 111.3 million |
+
+A p95 over 1,000,000 JSON samples took 12.5 to 20.8 s before and 6.2 to 7.5 s now, because several cores decode. Its peak
+memory rose from 122 to 264 MB.
+
+## Method and limits
+
+* Intel Xeon Gold 5118, 24 schedulers, 14 GB of memory, Linux, Elixir 1.20.2, OTP 29, Vortex 0.1.2.
+* Medians of 3 runs after 1 warm-up, and of 2 imports. With 10,000,000 samples 2 runs and 1 import, so those
+  numbers are rougher: grouped JSON queries varied by 20 s and more between the two.
+* **The machine was not idle.** Another project ran benchmarks during the profile `metrics`, the end of the
+  10,000,000 samples and the comparison of old and new code. Read differences below about 30% as noise.
+* Every format held the same samples, and every query gave the same result for all formats, before times were accepted.
+* Files were in the page cache. No cold cache was measured.
+* 100,000,000 samples were not run. They need about 60 GB of disk, and 16 GB were free.
+* The times do not include k6, or the start of the BEAM.
+
+Exact options, all repetitions and further cases are in the files that the benchmark writes. Digests of the
+input, which the generator makes again from the same options and seed 1:
+
+* http, 10,000,000 — `84bffbfcae6c36ce00868db760bbdf1311c5ef97de90d39ddc559eab5521a0eb`
+* http, 1,000,000 — `28087c5eae0807468d99d6c30760e41ae09d58944cc608b266b57138372c22bc`
+* cardinality, 200,000 — `9c474041278067e9481433f8b006213e8df2c54141c3d74c74902052c1c34542`
+* metrics, 200,000 — `b201cf5dfecf51f0ac1a135a3101e46f4930a6abbe07784bb4901d23f15cb490`
+* phoenix, 200,000 — `b07ee59c254c62258539ebce51718ef16bf1339d7663ba0e5a2bca483f976575`
 
 ## Reproduce
 
 ```sh
-mix deps.get
-mix compile
-mix run scripts/storage-benchmark.exs 100000 3
-mix run scripts/storage-benchmark.exs 1000000 3
+mix k6ex.bench --samples 1000000 --repeat 3 --import-repeat 2
+mix k6ex.bench --samples 200000 --profile cardinality --repeat 3 --import-repeat 2
+mix k6ex.bench --samples 10000000 --repeat 2 --import-repeat 1 --format json --format vortex \
+  --case query_mean --case query_p95 --case query_windows
 ```
-
-The script emits one JSON line per trial and format. The input SHA-256
-digests for this measurement were
-
-* 100,000 points — `3da6def18d38e2185dd257c25933914593dde51eea28b7b658a32d3d5d6c12b9`
-* 1,000,000 points — `a50fd4f7aac36c38aa8b1fff5e892ba98679ee7538830382e54ac22a8a90ff43`

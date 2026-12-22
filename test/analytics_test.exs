@@ -712,6 +712,26 @@ defmodule K6Ex.AnalyticsTest do
       assert released?(file, 200)
     end
 
+    test "repeated queries do not accumulate memory", %{tmp_dir: root} do
+      points = for n <- 0..20_000, do: {"t", ms(n), n, %{"name" => "#{rem(n, 5)}"}}
+      run = record(root, points, :vortex)
+      query = run |> Analytics.metric("t") |> Analytics.group_by("name") |> Analytics.window("1s")
+      native = Analytics.aggregate(query, [:count, :p95])
+      columns = Analytics.options(native, strategy: :columns)
+
+      repeat = fn times ->
+        for _ <- 1..times, q <- [native, columns], do: {:ok, _} = Analytics.collect(q)
+        :erlang.garbage_collect()
+        [_, pages | _] = "/proc/self/statm" |> File.read!() |> String.split()
+        String.to_integer(pages) * 4096
+      end
+
+      # The first queries fill caches and allocators. A leak of one result set, about
+      # 400 kB, would add 80 MB in the rest.
+      before = repeat.(60)
+      assert repeat.(200) - before < 60_000_000
+    end
+
     defp released?(file, n) do
       :erlang.garbage_collect()
       stats = Vortex.Runtime.stats()
