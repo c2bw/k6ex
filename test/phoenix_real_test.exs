@@ -200,8 +200,19 @@ defmodule K6Ex.PhoenixRealTest do
       |> K6Ex.get("/login", name: "login")
       |> K6Ex.check("ok", status: 200)
 
-    {:ok, summary} = test |> assert_load(context.options) |> Summary.build()
-    assert summary["iterations"] in 19..21
+    run = assert_load(test, context.options)
+    {:ok, summary} = Summary.build(run)
+    completed = summary["iterations"]
+    dropped = summary["dropped_iterations"]
+
+    # k6 drops an iteration when no virtual user is free, as on a busy CI machine.
+    assert completed > 0
+    assert (completed + dropped) in 19..21
+
+    # The export of k6 has its own totals, and leaves out a counter that stayed at 0.
+    engine = run.path |> Path.join("summary.json") |> File.read!() |> JSON.decode!()
+    assert engine["metrics"]["iterations"]["count"] == completed
+    assert (get_in(engine, ["metrics", "dropped_iterations", "count"]) || 0) == dropped
     assert summary["max_vus"] in 2..5
     assert is_float(summary["requests"]["per_second"])
   end
