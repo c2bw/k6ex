@@ -151,6 +151,34 @@ defmodule K6Ex.Storage.Vortex do
     batches(path, q, count) |> Stream.flat_map(& &1)
   end
 
+  @doc "A source in object storage, which `Vortex.open/1` reads by range."
+  def remote(s3, key) do
+    with :ok <- K6Ex.Results.storage_available(:vortex) do
+      opts = [
+        backend: :s3,
+        endpoint: s3.endpoint,
+        bucket: s3.bucket,
+        region: s3.region,
+        credentials: s3.credentials.(),
+        allow_http: String.starts_with?(s3.endpoint, "http://"),
+        request_timeout: min(s3.timeout, 120_000)
+      ]
+
+      case Vortex.Storage.new(opts) do
+        {:ok, client} ->
+          {:ok, Vortex.Storage.object(client, key)}
+
+        {:error, error} ->
+          {:error,
+           %K6Ex.Error{
+             kind: :remote_failure,
+             message: "Vortex cannot use this object storage",
+             causes: [error]
+           }}
+      end
+    end
+  end
+
   @doc "Tags with a column of their own, for string values."
   def promoted_tags, do: @tags
 
@@ -386,5 +414,6 @@ defmodule K6Ex.Storage.Vortex do
   defp unwrap(:ok, _), do: :ok
   defp unwrap({:ok, result}, _), do: result
   defp unwrap({:error, reason}, path), do: fail(path, reason)
+  defp fail({:object, _, key}, reason), do: fail(key, reason)
   defp fail(path, reason), do: raise(ReadError, source: path, reason: {:vortex, reason})
 end

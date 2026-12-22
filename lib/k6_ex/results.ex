@@ -1,12 +1,12 @@
 defmodule K6Ex.Results do
   @moduledoc """
-  Imports, reopens and reads granular k6 samples from local run directories.
+  Imports, reopens, publishes and reads granular k6 samples.
 
   Sample order is source order, even when timestamps repeat or arrive out of order.
   Use `reduce_samples/4` when you need tagged read errors.
   """
 
-  alias K6Ex.{Error, Import, Manifest, Query, ReadError, Run, Sample, Summary}
+  alias K6Ex.{Error, Import, Manifest, Query, ReadError, Remote, Run, Sample, Summary}
   alias K6Ex.Storage.JSON, as: JSONStorage
 
   alias K6Ex.Storage.Vortex, as: Columnar
@@ -67,14 +67,55 @@ defmodule K6Ex.Results do
   `"interrupted"` and `data_state` `"partial"` or `"absent"`. Opening never
   changes the files. This needs Linux and the machine that recorded the run.
   Elsewhere such a run keeps its last recorded status.
+
+  ## Object storage
+
+  A location such as `"s3://bucket/performance/runs/ID"`, as `publish/2` returned it, opens a
+  published run. Its small files are copied into `:cache_dir` and checked against their
+  SHA-256. What happens to the samples depends on their format:
+
+    * Vortex samples stay where they are. Queries request only the parts of the file they need
+    * JSON samples can only be read as a whole. Without `download: true` everything except the
+      samples works, and reading them raises an error that says so
+
+  Options, besides those for the connection of `publish/2`:
+
+    * `:download` - copy the samples of either format, and read them locally from then on
+      (`false`). `run.manifest["publication"]["files"]["samples"]["bytes"]` tells their size
+    * `:cache_dir` - `".k6ex/remote"` by default. A copy that is still valid is used again.
+      Delete it with `forget/1`
   """
-  @spec open(Path.t()) :: {:ok, Run.t()} | {:error, Error.t()}
-  def open(path) when is_binary(path) do
-    with {:ok, run} <- Manifest.open(path),
-         :ok <- check_storage(run) do
-      {:ok, run}
+  @spec open(Path.t(), keyword()) :: {:ok, Run.t()} | {:error, Error.t()}
+  def open(path, opts \\ [])
+
+  def open(path, opts) when is_binary(path) do
+    if Remote.url?(path) do
+      with {:ok, run} <- Remote.open(path, opts), do: checked(run)
     else
-      {:error, %Error{}} = failure ->
+      if opts == [],
+        do: open_local(path),
+        else: {:error, error(:invalid_options, "Options are for object storage")}
+    end
+  end
+
+  def open(_, _), do: {:error, error(:invalid_options, "Run path must be a string")}
+
+  defp open_local(path) do
+    with {:ok, run} <- Manifest.open(path),
+         do: checked(run),
+         else: (failure -> unreadable(failure))
+  end
+
+  defp checked(run) do
+    case check_storage(run) do
+      :ok -> {:ok, run}
+      failure -> unreadable(failure)
+    end
+  end
+
+  defp unreadable(failure) do
+    case failure do
+      {:error, %Error{}} ->
         failure
 
       {:error, :incompatible_schema} ->
@@ -85,7 +126,108 @@ defmodule K6Ex.Results do
     end
   end
 
-  def open(_), do: {:error, error(:invalid_options, "Run path must be a string")}
+  @doc """
+  Copies a finished run to S3-compatible object storage and returns its location.
+
+      {:ok, location} = K6Ex.Results.publish(run, destination: "s3://bucket/performance")
+      {:ok, run} = K6Ex.Results.open(location)
+
+  This needs the optional package `req`. The run is stored below
+  `performance/runs/ID/`, and stays in its local directory.
+
+  It publishes the samples, metric definitions, analysis, the summary of k6, and what
+  the application did. Scripts and logs are never published, nor the name of the host. **Samples contain all
+  tags that k6 recorded, including the URLs of requests.** Do not publish runs whose URLs or custom tags contain
+  secrets.
+
+  The manifest is written last, and nothing is ever replaced. An upload that stopped halfway is
+  therefore never mistaken for a run, and calling this again completes it. For a run that is already
+  published it returns the same location. Other data at the destination gives
+  the error `:remote_conflict`.
+
+    * `:destination` - `"s3://BUCKET/PREFIX"`. The prefix is optional
+    * `:exclude` - leaves out any of `"analysis"`, `"summary"` and `"application"`
+
+  Options for the connection, also for `open/2` and `list/2`:
+
+    * `:endpoint` - such as `"https://ACCOUNT.r2.cloudflarestorage.com"`. The default is
+      `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL`, and otherwise Amazon S3
+    * `:region` - `AWS_REGION` or `AWS_DEFAULT_REGION` by default, and `"auto"` for R2
+    * `:credentials` - `{access_key_id, secret_access_key}`, the same with a session token, or a function
+      that returns one of these. The default `:env` reads `AWS_ACCESS_KEY_ID`,
+      `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. They are never stored or shown
+    * `:allow_http` - permits an endpoint without TLS that is not on this computer (`false`)
+    * `:timeout` - milliseconds to wait for each answer (60,000)
+  """
+  @spec publish(Run.t(), keyword()) :: {:ok, String.t()} | {:error, Error.t()}
+  def publish(%Run{} = run, opts), do: Remote.publish(run, opts)
+
+  @doc """
+  Deletes the local copy of a run that was opened from object storage. The published run stays.
+  """
+  @spec forget(Run.t()) :: :ok | {:error, Error.t()}
+  def forget(%Run{} = run), do: Remote.forget(run)
+
+  @doc """
+  Lists the runs of a results directory or an object storage prefix, newest first.
+
+  This reads the manifests and no samples. For object storage that is one request for
+  each run, so use a prefix for each project. More than `:max_runs` (10,000) there are an error.
+  See `publish/2` for the connection.
+
+  Each entry has `"location"`, which `open/2` accepts, `"id"`, and `"problem"`: `nil`, or why the run cannot be
+  opened, such as `"incomplete_publication"` for an upload that stopped halfway. Runs without a
+  problem also have `"label"`, `"created_at"`, `"duration_ms"`, `"engine_status"`, `"threshold_verdict"`,
+  `"data_state"`, `"sample_count"`, `"storage"`, `"target_alias"`, `"source_revision"` and
+  `"requests_per_second"`.
+  """
+  @spec list(Path.t(), keyword()) :: {:ok, [map()]} | {:error, Error.t()}
+  def list(location \\ K6Ex.Config.results_dir(), opts \\ [])
+
+  def list(location, opts) when is_binary(location) do
+    runs =
+      cond do
+        Remote.url?(location) -> Remote.list(location, opts)
+        opts != [] -> {:error, error(:invalid_options, "Options are for object storage")}
+        true -> {:ok, local_runs(location)}
+      end
+
+    with {:ok, runs} <- runs do
+      {:ok,
+       runs |> Enum.map(&entry/1) |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc)}
+    end
+  end
+
+  def list(_, _), do: {:error, error(:invalid_options, "The location must be a string")}
+
+  defp local_runs(directory) do
+    names = with {:error, _} <- File.ls(directory), do: {:ok, []}
+
+    for name <- elem(names, 1), path = Path.join(directory, name), File.dir?(path) do
+      case Manifest.describe(path) do
+        {:ok, manifest} -> {path, manifest["id"], {:ok, manifest}}
+        {:error, :incompatible_schema} -> {path, name, {:error, :incompatible_schema}}
+        {:error, _} -> {path, name, {:error, :invalid_output}}
+      end
+    end
+  end
+
+  @listed ~w(label created_at duration_ms engine_status threshold_verdict data_state sample_count
+             target_alias source_revision requests_per_second)
+
+  defp entry({location, id, {:ok, manifest}}) do
+    manifest
+    |> Map.take(@listed)
+    |> Map.merge(%{
+      "location" => location,
+      "id" => id,
+      "problem" => nil,
+      "storage" => manifest["storage"]["id"]
+    })
+  end
+
+  defp entry({location, id, {:error, kind}}),
+    do: %{"location" => location, "id" => id, "problem" => Atom.to_string(kind)}
 
   @doc "Opens the most recently created run in a results directory."
   @spec latest(Path.t()) :: {:ok, Run.t()} | {:error, Error.t()}
@@ -142,7 +284,7 @@ defmodule K6Ex.Results do
     case Query.new(opts) do
       {:ok, query} ->
         Stream.flat_map([run], fn current ->
-          case artifact(current, "samples") do
+          case sample_source(current) do
             {:ok, path} ->
               if current.manifest["storage"]["id"] == "vortex" do
                 Columnar.samples(path, query, current.manifest["sample_count"])
@@ -165,6 +307,11 @@ defmodule K6Ex.Results do
         raise ArgumentError, "invalid sample query"
     end
   end
+
+  @doc false
+  def sample_source(%Run{remote: %{samples: :remote, source: source}}), do: {:ok, source}
+  def sample_source(%Run{remote: %{samples: :not_downloaded}}), do: {:error, :not_downloaded}
+  def sample_source(run), do: artifact(run, "samples")
 
   defp project(samples, nil), do: samples
   defp project(samples, fields), do: Stream.map(samples, &Map.take(&1, fields))
@@ -407,7 +554,7 @@ defmodule K6Ex.Results do
        )
        when is_integer(count) and count >= 0 do
     with :ok <- storage_available(:vortex),
-         {:ok, path} <- artifact(run, "samples"),
+         {:ok, path} <- sample_source(run),
          do: Columnar.verify(path, count)
   end
 

@@ -31,6 +31,11 @@ defmodule K6Ex.Error do
     * `:invalid_output` - samples are missing or damaged
     * `:storage_failure` - a file could not be written
     * `:incompatible_schema` - the run was saved in an unknown format
+    * `:remote_failure` - object storage refused a request or did not answer
+    * `:remote_conflict` - the destination has other data for the run
+    * `:not_found`, `:incomplete_publication` - object storage has no such run, or only a
+      part of it
+    * `:late_sample` - a stream of windows needs a higher `:max_lateness`
     * `:missing_baseline` - no baseline has this name
     * `:unknown_metric`, `:unsupported_metric` - the run has no such metric, or one
       that cannot be analyzed

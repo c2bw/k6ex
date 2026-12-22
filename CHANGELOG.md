@@ -10,6 +10,10 @@ k6ex follows [Semantic Versioning](https://semver.org). See the
 - Query saved runs with `K6Ex.Analytics`: aggregates for each metric type, groups, time windows,
   histograms, streaming, comparison of runs over time, and `explain/1`. With Vortex storage
   most queries run in its native engine.
+- Publish finished runs to S3-compatible object storage such as Cloudflare R2 with
+  `K6Ex.Results.publish/2`, open them with `K6Ex.Results.open/2`, and delete local copies with
+  `K6Ex.Results.forget/1`. Vortex samples are read by range. This needs the optional package `req`.
+- List local and published runs with `K6Ex.Results.list/2`.
 - Livebook notebooks for historical runs, comparisons, regressions, Phoenix and Ecto, and large
   datasets, in the repository.
 - Filter samples by value with `:value` in `K6Ex.Results.samples/2`.

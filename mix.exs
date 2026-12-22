@@ -44,6 +44,7 @@ defmodule K6Ex.MixProject do
         "guides/phoenix.md",
         "guides/results.md",
         "guides/analytics.md",
+        "guides/remote-storage.md",
         "docs/github-actions.md",
         "CHANGELOG.md",
         "LICENSE"
@@ -75,6 +76,8 @@ defmodule K6Ex.MixProject do
   defp deps do
     [
       {:telemetry, "~> 1.0", optional: true},
+      # Only for runs in object storage.
+      {:req, "~> 0.5.10 or ~> 0.6", optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       # A real Phoenix application for the login and LiveView tests.
       {:phoenix, "~> 1.8", only: :test},

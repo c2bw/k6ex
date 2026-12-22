@@ -6,7 +6,7 @@ defmodule K6Ex.Analytics.Execution do
   #   * columns - Vortex decodes columns, and Elixir aggregates them
   #   * rows - Elixir reads samples, from JSON or Vortex
 
-  alias K6Ex.{Error, Manifest, ReadError, Results, Validator}
+  alias K6Ex.{Error, ReadError, Results, Validator}
   alias K6Ex.Analytics.{Plan, Table}
   alias K6Ex.Statistics.Pool
   alias K6Ex.Storage.Vortex, as: Columnar
@@ -398,12 +398,9 @@ defmodule K6Ex.Analytics.Execution do
   defp complete(rows, _), do: {:ok, rows}
 
   defp path!(plan) do
-    with name when is_binary(name) <- plan.run.manifest["artifacts"]["samples"],
-         {:ok, path} <- Manifest.artifact_path(plan.run.path, name) do
-      path
-    else
+    case Results.sample_source(plan.run) do
+      {:ok, source} -> source
       {:error, reason} -> raise ReadError, source: plan.run.path, reason: reason
-      nil -> raise ReadError, source: plan.run.path, reason: :artifact_unavailable
     end
   end
 

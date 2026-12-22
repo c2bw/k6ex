@@ -221,6 +221,11 @@ To see it all at once, run
 [a Phoenix application with a slow page](https://github.com/c2bw/k6ex/blob/main/examples/phoenix.exs)
 or open the [Livebook notebooks](https://github.com/c2bw/k6ex/tree/main/notebooks).
 
+## Keep runs in object storage
+
+`K6Ex.Results.publish/2` copies a finished run to S3 or Cloudflare R2, where other machines can list, open and
+compare it. See the [object storage guide](guides/remote-storage.md).
+
 ## Optional Vortex storage
 
 By default, k6ex stores samples as gzip-compressed JSON. For columnar storage,

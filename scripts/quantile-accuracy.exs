@@ -1,7 +1,11 @@
 # Measures the error and the cost of approximate quantiles against exact ones.
 alias K6Ex.Statistics.Accumulator
 
-[size] = System.argv() |> Enum.map(&String.to_integer/1) |> then(&if(&1 == [], do: [1_000_000], else: &1))
+[size] =
+  System.argv()
+  |> Enum.map(&String.to_integer/1)
+  |> then(&if(&1 == [], do: [1_000_000], else: &1))
+
 fractions = [0.5, 0.95, 0.99, 0.999]
 
 sources = [
@@ -21,14 +25,21 @@ sources
   fn {name, fun} ->
     :rand.seed(:exsss, {1, 2, 3})
     values = for _ <- 1..size, do: fun.()
-    build = &Enum.reduce(values, Accumulator.new(mode: &1), fn v, acc -> Accumulator.add(acc, v) end)
+
+    build =
+      &Enum.reduce(values, Accumulator.new(mode: &1), fn v, acc -> Accumulator.add(acc, v) end)
+
     exact = build.(:exact)
     {us, sketch} = :timer.tc(fn -> build.(:approximate) end)
 
     errors =
-      Enum.zip_with(Accumulator.quantiles(exact, fractions), Accumulator.quantiles(sketch, fractions), fn a, b ->
-        "#{Float.round(abs(b - a) / a * 100, 3)}%"
-      end)
+      Enum.zip_with(
+        Accumulator.quantiles(exact, fractions),
+        Accumulator.quantiles(sketch, fractions),
+        fn a, b ->
+          "#{Float.round(abs(b - a) / a * 100, 3)}%"
+        end
+      )
 
     kb = :erts_debug.flat_size(sketch) * :erlang.system_info(:wordsize) / 1000
     [name] ++ errors ++ [Accumulator.size(sketch), Float.round(kb, 1), round(us * 1000 / size)]

@@ -65,6 +65,12 @@ defmodule K6Ex.Manifest do
     end
   end
 
+  @doc "The manifest of a run as `open/1` reports it, without looking at other files."
+  def describe(root) do
+    root = Path.expand(root)
+    with {:ok, manifest} <- read_manifest(root), do: settle(root, manifest)
+  end
+
   # Select by metadata first. A missing backend or damaged artifact in the
   # newest run must not silently switch a CI gate to an older run.
   def created_at(root) do
@@ -210,28 +216,29 @@ defmodule K6Ex.Manifest do
     end
   end
 
-  defp validate(%{"schema_version" => version}) when version != @schema_version,
+  @doc false
+  def validate(%{"schema_version" => version}) when version != @schema_version,
     do: {:error, :incompatible_schema}
 
-  defp validate(%{
-         "schema_version" => @schema_version,
-         "id" => id,
-         "engine_status" => engine,
-         "data_state" => state,
-         "threshold_verdict" => verdict,
-         "storage" => %{"id" => storage_id, "version" => storage_version},
-         "artifacts" => artifacts
-       })
-       when is_binary(id) and byte_size(id) > 0 and engine in @engine_statuses and
-              state in @data_states and verdict in @verdicts and is_binary(storage_id) and
-              is_integer(storage_version) and is_map(artifacts) do
+  def validate(%{
+        "schema_version" => @schema_version,
+        "id" => id,
+        "engine_status" => engine,
+        "data_state" => state,
+        "threshold_verdict" => verdict,
+        "storage" => %{"id" => storage_id, "version" => storage_version},
+        "artifacts" => artifacts
+      })
+      when is_binary(id) and byte_size(id) > 0 and engine in @engine_statuses and
+             state in @data_states and verdict in @verdicts and is_binary(storage_id) and
+             is_integer(storage_version) and is_map(artifacts) do
     if state == "complete" and
          (not Map.has_key?(artifacts, "metrics") or not Map.has_key?(artifacts, "samples")),
        do: {:error, :incomplete_manifest},
        else: :ok
   end
 
-  defp validate(_), do: {:error, :invalid_manifest}
+  def validate(_), do: {:error, :invalid_manifest}
 
   defp validate_artifacts(root, artifacts) do
     Enum.reduce_while(artifacts, :ok, fn {_kind, path}, :ok ->

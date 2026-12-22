@@ -20,6 +20,10 @@ defmodule K6Ex.ReadError do
   defp describe({:vortex, %{code: code}}), do: "Vortex read failed (#{code})"
   defp describe({:vortex, _}), do: "invalid or unreadable Vortex samples"
   defp describe(:artifact_unavailable), do: "sample artifact is unavailable"
+
+  defp describe(:not_downloaded),
+    do: "samples are JSON in object storage and need a download. Open the run with download: true"
+
   defp describe(:unsafe_artifact), do: "sample artifact path is invalid"
 
   defp describe(:empty_output), do: "missing k6 output (empty file)"
