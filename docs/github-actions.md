@@ -68,7 +68,7 @@ jobs:
 ```
 
 The job runs `mix k6ex.*` with `MIX_ENV: prod`, so k6ex must be available there:
-`{:k6ex, "~> 0.2.0", runtime: false}` without `:only`. Otherwise run those steps with
+`{:k6ex, "~> 0.2.1", runtime: false}` without `:only`. Otherwise run those steps with
 another `MIX_ENV`.
 
 Hosted runners vary in speed between jobs. Start with a generous limit such as

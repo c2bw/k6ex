@@ -3,12 +3,27 @@
 k6ex follows [Semantic Versioning](https://semver.org). See the
 [stability policy](README.md#stability) for the public API guarantees.
 
-## Unreleased
+## 0.2.1
+
+### Security
+
+- Values extracted in `setup`, such as a login token, are no longer kept in `summary.json` or
+  published with `K6Ex.Results.publish/2`. k6 writes them there, and earlier versions kept them.
+  Runs recorded earlier are published without them, but their local files are not changed. If you
+  published such a run with 0.2.0, replace the token and delete the published `summary.json`.
 
 ### Changed
 
 - The optional Vortex storage requires Vortex 0.1.4 or newer. If your project uses it,
   run `mix deps.update vortex`. Saved runs stay readable.
+
+### Fixed
+
+- Importing a gzip file with several members, as from `cat a.gz b.gz`, reads all of them. Only the
+  first was read before, without an error, so import such files again. Other data after the end of a
+  gzip file is now an error.
+- A run whose timeout or stop came just as k6 finished could fail with "k6 execution owner stopped
+  unexpectedly" and stay without samples.
 
 ## 0.2.0
 

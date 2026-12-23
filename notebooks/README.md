@@ -13,7 +13,7 @@ two small files next to them.
 | [Exploring large Vortex datasets](large_datasets.livemd) | A platform with Vortex |
 | [Comparing JSON and Vortex storage](json_and_vortex.livemd) | A platform with Vortex |
 
-In your own notebooks use the package, `{:k6ex, "~> 0.2.0"}`.
+In your own notebooks use the package, `{:k6ex, "~> 0.2.1"}`.
 
 [`support/demo.exs`](support/demo.exs) simulates recorded runs from a seed. [`support/chart.exs`](support/chart.exs) has small
 Vega-Lite charts to copy. Neither is part of the library: queries return plain maps for any chart library.
