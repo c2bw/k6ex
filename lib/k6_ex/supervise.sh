@@ -2,7 +2,8 @@
 #
 # Each line on stdin is a signal to send. End of input means the Erlang side is
 # gone, so the child is stopped. The last output line is the marker and the wait
-# status, printed only after the child has been reaped.
+# status, printed only after the child has been reaped. The Erlang side then
+# closes the port.
 marker=$1
 grace=$2
 shift 2
@@ -47,3 +48,7 @@ while :; do
 done
 kill -KILL "$watcher" 2>/dev/null
 printf '\n%s %s\n' "$marker" "$status"
+
+# A signal can still be on its way. Without a reader it would break the port, and
+# with it the Erlang process that sent it.
+while IFS= read -r _ <&3; do :; done

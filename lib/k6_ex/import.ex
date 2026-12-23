@@ -583,7 +583,9 @@ defmodule K6Ex.Import do
 
   defp open_inflate do
     z = :zlib.open()
-    :ok = :zlib.inflateInit(z, 31)
+    # A gzip file can have several members, as after `cat a.gz b.gz`. By default the
+    # rest of the file would be dropped after the first.
+    :ok = :zlib.inflateInit(z, 31, :reset)
     z
   end
 

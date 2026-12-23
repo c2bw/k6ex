@@ -174,7 +174,7 @@ be slower than reading JSON. See the [storage measurements](https://github.com/c
 
 The threshold verdict is `passed` or `failed`, `none` when the script has no
 thresholds, and `unknown` without evidence from k6's own summary, which is kept
-as `summary.json`.
+as `summary.json`. The values that `setup` returned are removed from it, because they can be tokens.
 
 The run directory has owner-only access. The manifest tracks the engine
 status, threshold verdict, artifact completeness and observed exit code.

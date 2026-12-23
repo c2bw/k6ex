@@ -87,6 +87,25 @@ defmodule K6Ex.ResultsTest do
              File.read!(@fixture)
   end
 
+  test "imports every member of joined gzip files", %{root: root} do
+    File.mkdir_p!(root)
+    source = Path.join(root, "joined.json.gz")
+    {first, last} = @fixture |> File.read!() |> String.split_at(1_000)
+    joined = :zlib.gzip(first) <> :zlib.gzip(last)
+    {:ok, plain} = K6Ex.Results.import(@fixture, results_dir: root)
+
+    File.write!(source, joined)
+    assert {:ok, run} = K6Ex.Results.import(source, results_dir: root)
+    assert run.manifest["sample_count"] == plain.manifest["sample_count"]
+    assert Enum.to_list(Results.samples(run)) == Enum.to_list(Results.samples(plain))
+
+    # Whatever cannot be read is an error, not a shorter run.
+    for bad <- [joined <> "not gzip", binary_part(joined, 0, byte_size(joined) - 9)] do
+      File.write!(source, bad)
+      assert {:error, %K6Ex.Error{}} = K6Ex.Results.import(source, results_dir: root)
+    end
+  end
+
   test "raises and returns tagged errors for late corruption", %{root: root} do
     assert {:ok, run} = K6Ex.Results.import(@fixture, results_dir: root)
     stored = Path.join(run.path, "samples.ndjson.gz")

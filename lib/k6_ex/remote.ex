@@ -166,10 +166,18 @@ defmodule K6Ex.Remote do
       file = run.manifest["artifacts"][name]
 
       with {:ok, path} <- Manifest.artifact_path(run.path, file),
-           {:ok, %{bytes: bytes} = sums} <- sums(path),
+           {:ok, body} <- body(name, path),
+           {:ok, %{bytes: bytes} = sums} <- sums(body),
            true <- bytes <= S3.max_object() || :too_large do
-        {:cont, {:ok, files ++ [Map.merge(sums, %{name: name, file: file, path: path})]}}
+        {:cont, {:ok, files ++ [Map.merge(sums, %{name: name, file: file, body: body})]}}
       else
+        {:unchecked, reason} ->
+          message =
+            "Could not check #{file} for values that setup returned. Publish without it, " <>
+              "with exclude: [\"summary\"]"
+
+          {:halt, error(:invalid_output, message, [reason])}
+
         :too_large ->
           {:halt, error(:remote_failure, "#{file} is larger than 5 GiB, the limit of one upload")}
 
@@ -179,7 +187,21 @@ defmodule K6Ex.Remote do
     end)
   end
 
-  defp sums(path) do
+  # Runs of k6ex 0.2.0 and older kept what `setup` returned, which can be a token.
+  defp body("summary", path) do
+    case Manifest.public_summary(path) do
+      :unchanged -> {:ok, {:file, path}}
+      {:ok, summary} -> {:ok, summary}
+      {:error, reason} -> {:unchecked, reason}
+    end
+  end
+
+  defp body(_, path), do: {:ok, {:file, path}}
+
+  defp sums(body) when is_binary(body),
+    do: {:ok, sums(:crypto.hash(:sha256, body), :crypto.hash(:md5, body), byte_size(body))}
+
+  defp sums({:file, path}) do
     start = {:crypto.hash_init(:sha256), :crypto.hash_init(:md5), 0}
 
     {sha256, md5, bytes} =
@@ -242,7 +264,7 @@ defmodule K6Ex.Remote do
     key = root <> file.file
 
     with :missing <- S3.head(s3, key),
-         result when result in [:ok, :exists] <- S3.create(s3, key, {:file, file.path}, file),
+         result when result in [:ok, :exists] <- S3.create(s3, key, file.body, file),
          {:ok, found} <- S3.head(s3, key) do
       check(found, file, root)
     else
@@ -259,7 +281,7 @@ defmodule K6Ex.Remote do
 
   defp finish(s3, root, manifest) do
     body = JSON.encode!(manifest)
-    sums = sums(:crypto.hash(:sha256, body), :crypto.hash(:md5, body), byte_size(body))
+    {:ok, sums} = sums(body)
 
     with result when result in [:ok, :exists] <-
            S3.create(s3, root <> "manifest.json", body, sums),
@@ -399,7 +421,7 @@ defmodule K6Ex.Remote do
   defp valid_file?(path, file) do
     with {:ok, %{type: :regular, size: size}} <- File.lstat(path),
          true <- size == file["bytes"],
-         {:ok, sums} <- sums(path),
+         {:ok, sums} <- sums({:file, path}),
          do: sums.sha256 == file["sha256"],
          else: (_ -> false)
   end

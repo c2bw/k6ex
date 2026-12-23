@@ -459,16 +459,14 @@ defmodule K6Ex.Runner do
     artifacts =
       if raw_artifact?(raw_path), do: Map.put(artifacts, "raw", "raw.ndjson"), else: artifacts
 
-    artifacts =
-      if raw_artifact?(Path.join(run.path, "summary.json")),
-        do: Map.put(artifacts, "summary", "summary.json"),
-        else: artifacts
+    {artifacts, summary_errors} = retain_summary(artifacts, Path.join(run.path, "summary.json"))
 
     errors =
       if script.source == :generated and not script.retain do
-        artifact_error(File.rm(path), "could not remove the generated JavaScript file")
+        summary_errors ++
+          artifact_error(File.rm(path), "could not remove the generated JavaScript file")
       else
-        []
+        summary_errors
       end
 
     if options.retain_logs do
@@ -481,6 +479,27 @@ defmodule K6Ex.Runner do
       end
     else
       {artifacts, errors}
+    end
+  end
+
+  # k6 adds what `setup` returned, and that can be a token.
+  defp retain_summary(artifacts, path) do
+    if raw_artifact?(path) do
+      written =
+        with {:ok, summary} <- Manifest.public_summary(path),
+             do: Manifest.write_file(path, summary)
+
+      case written do
+        {:error, reason} when reason not in [:invalid_json, :metadata_too_large] ->
+          message = "could not remove the setup data from the k6 summary"
+          {artifacts, artifact_error({:error, reason}, message)}
+
+        # An unreadable summary is kept as evidence. Publishing refuses it.
+        _ ->
+          {Map.put(artifacts, "summary", "summary.json"), []}
+      end
+    else
+      {artifacts, []}
     end
   end
 

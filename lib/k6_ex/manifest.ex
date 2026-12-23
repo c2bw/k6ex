@@ -178,6 +178,28 @@ defmodule K6Ex.Manifest do
     end
   end
 
+  @doc """
+  The bytes of a k6 summary without what `setup` returned, which can be a token.
+
+  Returns `:unchanged` when the summary has nothing to remove.
+  """
+  @spec public_summary(Path.t()) :: :unchanged | {:ok, binary()} | {:error, term()}
+  def public_summary(path) do
+    case read_json(path, @summary_limit) do
+      {:ok, %{"setup_data" => _} = summary} ->
+        {:ok, summary |> Map.delete("setup_data") |> JSON.encode!()}
+
+      {:ok, summary} when is_map(summary) ->
+        :unchanged
+
+      {:ok, _} ->
+        {:error, :invalid_json}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
   @doc false
   @spec write_file(Path.t(), iodata()) :: :ok | {:error, term()}
   def write_file(path, data) do

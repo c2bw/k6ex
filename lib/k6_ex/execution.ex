@@ -127,8 +127,13 @@ defmodule K6Ex.Execution do
   defp await(%{port: port, ref: ref, cancel: {monitor, stop}} = state) do
     receive do
       {^port, {:data, bytes}} ->
-        await(append(state, bytes))
+        state = append(state, bytes)
+        # The supervisor waits for the port to close after its last line.
+        if String.ends_with?(bytes, "\n") and outcome(state) != :error,
+          do: drain(state),
+          else: await(state)
 
+      # The supervisor itself was killed.
       {^port, {:exit_status, _}} ->
         drain(state)
 
@@ -147,7 +152,7 @@ defmodule K6Ex.Execution do
     end
   end
 
-  # The supervisor's last output can arrive just after its exit status.
+  # The last output can arrive just after an exit status.
   defp drain(%{port: port} = state) do
     case outcome(state) do
       {:ok, status, tail} ->
@@ -202,11 +207,7 @@ defmodule K6Ex.Execution do
   end
 
   # `cancelled` records the request even if the child then exits normally.
-  defp cancel(state) do
-    state = %{state | cancelled: true}
-    # With the last line of the supervisor here, the child has already exited.
-    if outcome(state) == :error, do: interrupt(state, :cancelled), else: state
-  end
+  defp cancel(state), do: interrupt(%{state | cancelled: true}, :cancelled)
 
   defp interrupt(%{interruption: nil} = state, reason) do
     signal(state.port, "TERM")

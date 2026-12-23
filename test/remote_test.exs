@@ -93,6 +93,34 @@ defmodule K6Ex.RemoteTest do
     end
   end
 
+  test "values that setup returned are not published", %{s3: s3, source: source, tmp_dir: root} do
+    run = import!(source, root)
+    path = Path.join(run.path, "summary.json")
+    # As k6ex 0.2.0 kept it.
+    old = ~s({"metrics":{"http_reqs":{"rate":2.5}},"setup_data":{"token":"setup-secret"}})
+    File.write!(path, old)
+    artifacts = Map.put(run.manifest["artifacts"], "summary", "summary.json")
+    {:ok, run} = K6Ex.Manifest.update(run, %{"artifacts" => artifacts})
+
+    assert {:ok, location} = publish(run, s3)
+    assert {:ok, ^location} = publish(run, s3)
+    for {_, object} <- FakeS3.objects(s3), do: refute(object.body =~ "setup-secret")
+    assert File.read!(path) == old
+
+    assert {:ok, remote} = open(location, s3, root)
+
+    assert remote.path |> Path.join("summary.json") |> File.read!() |> JSON.decode!() ==
+             %{"metrics" => %{"http_reqs" => %{"rate" => 2.5}}}
+
+    # What cannot be checked is not sent.
+    File.write!(path, ~s({"setup_data":{"token":"setup-secret"))
+    other = [destination: "s3://bucket/other"]
+    assert {:error, %Error{kind: :invalid_output, message: message}} = publish(run, s3, other)
+    assert message =~ "exclude"
+    refute Enum.any?(FakeS3.keys(s3), &String.starts_with?(&1, "other/"))
+    assert {:ok, _} = publish(run, s3, [exclude: ["summary"]] ++ other)
+  end
+
   test "samples are never downloaded unasked", %{s3: s3, source: source, tmp_dir: root} do
     run = import!(source, root)
     {:ok, location} = publish(run, s3)

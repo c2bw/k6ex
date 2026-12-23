@@ -88,6 +88,47 @@ defmodule K6Ex.RunnerTest do
     end)
   end
 
+  test "does not keep the values that setup returned", context do
+    summary = ~s({"metrics":{"http_reqs":{"rate":2.5}},"setup_data":{"token":"setup-secret"}})
+    options = Keyword.update!(context.options, :env, &Map.put(&1, "FAKE_SUMMARY", summary))
+    assert {:ok, run} = Runner.run(context.script, options)
+    assert run.manifest["requests_per_second"] == 2.5
+
+    assert run.path |> Path.join("summary.json") |> File.read!() |> JSON.decode!() ==
+             %{"metrics" => %{"http_reqs" => %{"rate" => 2.5}}}
+
+    for file <- File.ls!(run.path),
+        do: refute(File.read!(Path.join(run.path, file)) =~ "setup-secret")
+  end
+
+  # A signal to a supervisor that is gone would end the process of the run.
+  test "the supervisor outlives its child until the port is closed" do
+    supervisor = File.read!(Path.expand("../lib/k6_ex/supervise.sh", __DIR__))
+
+    port =
+      Port.open({:spawn_executable, "/bin/sh"}, [
+        :binary,
+        :exit_status,
+        args: ["-c", supervisor, "k6ex", "MARKER", "1", "/bin/sh", "-c", "exit 3"]
+      ])
+
+    assert_receive {^port, {:data, "\nMARKER 3\n"}}, 5_000
+
+    for signal <- ["TERM\n", "KILL\n"] do
+      refute_receive {^port, _}, 100
+      assert Port.command(port, signal)
+    end
+
+    refute_receive {^port, _}, 100
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    Port.close(port)
+
+    assert Enum.any?(1..100, fn _ ->
+             Process.sleep(20)
+             match?({_, 1}, System.cmd("kill", ["-0", "#{pid}"], stderr_to_stdout: true))
+           end)
+  end
+
   test "distinguishes missing binary and invalid options before creating a run", context do
     assert {:error, %Error{kind: :invalid_options, run: nil}} =
              Runner.run(context.script, Keyword.put(context.options, :timeout, -1))

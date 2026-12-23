@@ -52,7 +52,7 @@ shop/runs/RUN-ID/
   samples.vortex        or samples.ndjson.gz
   metrics.json
   analysis.json         prepared totals for the summary
-  summary.json          from k6
+  summary.json          from k6, without the values that setup returned
   application.json      routes and tables, for tests in the same VM
   manifest.json         written last
 ```

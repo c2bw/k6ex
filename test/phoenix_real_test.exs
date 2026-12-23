@@ -281,6 +281,10 @@ defmodule K6Ex.PhoenixRealTest do
     names = Enum.map(summary["live_view"], & &1["name"])
     assert "shop pick" in names and "shop pay" in names and "room join" in names
     assert summary["application"]["vm"]["memory_max_bytes"] > 0
+    # k6 writes what setup returned into its summary. It can be a token.
+    k6 = run.path |> Path.join("summary.json") |> File.read!() |> JSON.decode!()
+    assert is_map(k6["metrics"])
+    refute is_map_key(k6, "setup_data")
   end
 
   test "rejects a channel join and a missing setup value", context do
