@@ -3,6 +3,13 @@
 k6ex follows [Semantic Versioning](https://semver.org). See the
 [stability policy](README.md#stability) for the public API guarantees.
 
+## Unreleased
+
+### Changed
+
+- The optional Vortex storage requires Vortex 0.1.4 or newer. If your project uses it,
+  run `mix deps.update vortex`. Saved runs stay readable.
+
 ## 0.2.0
 
 ### Added

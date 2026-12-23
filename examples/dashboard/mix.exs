@@ -21,7 +21,7 @@ defmodule Dashboard.MixProject do
       {:phoenix_live_view, "~> 1.1"},
       {:bandit, "~> 1.6"},
       # Vortex samples. Remove it on a platform without its native library.
-      {:vortex, "~> 0.1.3"},
+      {:vortex, "~> 0.1.4"},
       # Runs in object storage.
       {:req, "~> 0.5.10 or ~> 0.6"},
       {:lazy_html, ">= 0.1.0", only: :test}
